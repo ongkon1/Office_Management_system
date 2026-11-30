@@ -173,6 +173,7 @@ export interface DateRangeFilterProps {
   onChange: (range: DateRange) => void;
   /** Resolves a preset to concrete dates; supplied by the calling feature. */
   resolvePreset: (preset: DateRangePreset) => DateRange;
+  presets?: readonly DateRangePreset[];
   label?: string;
   className?: string;
 }
@@ -181,6 +182,7 @@ export function DateRangeFilter({
   value,
   onChange,
   resolvePreset,
+  presets,
   label = 'Period',
   className,
 }: DateRangeFilterProps) {
@@ -206,7 +208,7 @@ export function DateRangeFilter({
     >
       <div className="flex flex-col gap-3">
         <div className="grid grid-cols-2 gap-1.5">
-          {PRESETS.map((preset) => (
+          {PRESETS.filter(preset => !presets || presets.includes(preset.key)).map((preset) => (
             <button
               key={preset.key}
               type="button"

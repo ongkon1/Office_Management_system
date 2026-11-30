@@ -77,6 +77,11 @@ interface ActiveTimeRecord {
   readonly workLocation: TimeEntry['workLocation'];
 }
 
+/** Sums accepted active-time records, including preserved clock durations. */
+export function sumActiveMinutes(entries: readonly Pick<ActiveTimeRecord, 'activeMinutes'>[]): number {
+  return sumBy(entries, entry => entry.activeMinutes);
+}
+
 function groupContributions(entries: readonly ActiveTimeRecord[]): {
   divisions: readonly DivisionContribution[];
   projects: readonly ProjectContribution[];
@@ -260,7 +265,7 @@ export function calculateDay(input: DayCalculationInput): DailySummary {
 
   const isRequiredWorkingDay = workingWeekday && !isHoliday && !isFullDayLeave;
 
-  const activeMinutes = sumBy(entries, (entry) => entry.activeMinutes);
+  const activeMinutes = sumActiveMinutes(entries);
   const hasEntries = entries.length > 0;
 
   // The break is one daily value, never added per work log (`REQ-TIME-013`,

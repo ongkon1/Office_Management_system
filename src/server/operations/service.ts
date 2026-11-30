@@ -43,6 +43,8 @@ import {
   nextRecordCode,
 } from "@/server/organization/record-codes";
 import { isActiveTaskCategory } from "@/server/organization/task-categories";
+import { isActiveClient } from "@/server/organization/clients";
+import { taskDeletionScope } from "@/server/task-work/deletion-policy";
 import { isTaskBillingType } from "@/contracts/task-billing";
 import {
   formatDate,
@@ -1459,11 +1461,17 @@ export class OperationsService {
       : `t.project_id IN (${projectIds.map(() => "?").join(",") || "''"})`;
     const scopeValues = hasLeadCapability && !isSuperAdministrator ? [...assigneeIds, ...projectIds] : projectIds;
     const rows = await this.rows(
-      `SELECT t.*,tc.name category_name,p.name project_name,p.project_code,p.division_id,d.name division_name,d.division_key division_code,d.is_government division_restricted,e.id assignee_id,e.employee_code assignee_employee_code,e.display_name assignee_display_name,e.job_title assignee_job_title,u.image_url assignee_image_url,(SELECT COALESCE(SUM(te.active_minutes),0) FROM time_entries te WHERE te.task_id=t.id AND te.is_active=TRUE AND te.status<>'draft') actual_minutes FROM tasks t LEFT JOIN task_categories tc ON tc.id=t.category_id JOIN projects p ON p.id=t.project_id JOIN divisions d ON d.id=p.division_id LEFT JOIN employees e ON e.id=t.assignee_employee_id LEFT JOIN users u ON u.id=e.user_id WHERE (${scope}) ${id ? "AND t.id=?" : ""} ORDER BY t.due_date,t.title`,
+      `SELECT t.*,tc.name category_name,c.name client_name,p.name project_name,p.project_code,p.division_id,d.name division_name,d.division_key division_code,d.is_government division_restricted,e.id assignee_id,e.employee_code assignee_employee_code,e.display_name assignee_display_name,e.job_title assignee_job_title,u.image_url assignee_image_url,(SELECT COALESCE(SUM(te.active_minutes),0) FROM time_entries te WHERE te.task_id=t.id AND te.is_active=TRUE AND te.status<>'draft') actual_minutes FROM tasks t LEFT JOIN task_categories tc ON tc.id=t.category_id LEFT JOIN clients c ON c.id=t.client_id JOIN projects p ON p.id=t.project_id JOIN divisions d ON d.id=p.division_id LEFT JOIN employees e ON e.id=t.assignee_employee_id LEFT JOIN users u ON u.id=e.user_id WHERE t.is_active=TRUE AND (${scope}) ${id ? "AND t.id=?" : ""} ORDER BY t.due_date,t.title`,
       [...scopeValues, ...(id ? [id] : [])],
     );
     const government = hasPermission(a, "organization.government.view");
-    return rows.filter((r) => !r.division_restricted || government);
+    const canDelete = await taskDeletionScope(this.pool, a, today());
+    return rows.filter((r) => !r.division_restricted || government).map(r => Object.assign(r, {
+      can_delete: canDelete({
+        divisionId: String(r.division_id), assigneeId: r.assignee_id ? String(r.assignee_id) : null,
+        government: Boolean(r.division_restricted),
+      }),
+    }));
   }
   private async mapTask(r: Row): Promise<TeamTaskView> {
     const id = String(r.id),
@@ -1491,7 +1499,9 @@ export class OperationsService {
       version: Number(r.version),
       title: String(r.title),
       categoryName: r.category_name == null ? null : String(r.category_name),
+      client: r.client_id == null ? null : { id: String(r.client_id), name: String(r.client_name) },
       billingType: isTaskBillingType(r.billing_type) ? r.billing_type : null,
+      canDelete: Boolean(r.can_delete),
       projectId: String(r.project_id),
       projectLabel: String(r.project_name),
       division: division(r),
@@ -1617,8 +1627,9 @@ export class OperationsService {
     )[0];
     if (!project) return absent("Project");
     const existing = id
-      ? (await this.rows("SELECT project_id,assignee_employee_id,title,start_date,due_date,priority,estimated_minutes,description,billing_type FROM tasks WHERE id=?", [id]))[0]
+      ? (await this.rows("SELECT project_id,assignee_employee_id,title,start_date,due_date,priority,estimated_minutes,description,billing_type,client_id FROM tasks WHERE id=? AND is_active=TRUE", [id]))[0]
       : null;
+    if (id && !existing) return absent("Task");
     if (!existing && (!project.is_active || String(project.status) !== "active" || !project.accepts_time_entries))
       return invalid("projectId", "New tasks require an active project that accepts work.", "Choose another project or ask an administrator to activate this one.");
     if (existing && String(existing.project_id) !== input.projectId)
@@ -1628,10 +1639,18 @@ export class OperationsService {
       );
     const taskId = id ?? randomUUID();
     const saved = await this.transaction(async (connection) => {
+      if (existing) {
+        const [active] = await connection.execute<RowDataPacket[]>("SELECT id FROM tasks WHERE id=? AND is_active=TRUE FOR UPDATE", [taskId]);
+        if (!active.length) return "removed";
+      }
       if (input.categoryId != null && (
         typeof input.categoryId !== 'string' || input.categoryId.length !== 36 ||
         !await isActiveTaskCategory(connection, input.categoryId)
-      )) return false;
+      )) return "categoryId";
+      if (input.clientId != null && (
+        typeof input.clientId !== 'string' || input.clientId.length !== 36 ||
+        !await isActiveClient(connection, input.clientId)
+      )) return "clientId";
       if (existing)
         await connection.execute(
           "UPDATE tasks SET title=?,assignee_employee_id=?,start_date=?,due_date=?,priority=?,estimated_minutes=?,description=?,billing_type=COALESCE(?,billing_type),version=version+1 WHERE id=?",
@@ -1649,7 +1668,7 @@ export class OperationsService {
         );
       else
         await connection.execute(
-          "INSERT INTO tasks(id,project_id,division_id,title,status,assignee_employee_id,creator_employee_id,creator_role,review_state,start_date,due_date,priority,estimated_minutes,description,is_active,category_id,billing_type) VALUES(?,?,?,?,'pending',?,?,'team_lead','not_required',?,?,?,?,?,TRUE,?,?)",
+          "INSERT INTO tasks(id,project_id,division_id,title,status,assignee_employee_id,creator_employee_id,creator_role,review_state,start_date,due_date,priority,estimated_minutes,description,is_active,category_id,billing_type,client_id) VALUES(?,?,?,?,'pending',?,?,'team_lead','not_required',?,?,?,?,?,TRUE,?,?,?)",
           [
             taskId,
             input.projectId,
@@ -1664,10 +1683,14 @@ export class OperationsService {
             description || null,
             input.categoryId ?? null,
             input.billingType ?? null,
+            input.clientId ?? null,
           ],
         );
       if (existing && input.categoryId !== undefined) {
         await connection.execute("UPDATE tasks SET category_id=? WHERE id=?", [input.categoryId, taskId]);
+      }
+      if (existing && input.clientId !== undefined) {
+        await connection.execute("UPDATE tasks SET client_id=? WHERE id=?", [input.clientId, taskId]);
       }
       await connection.execute("DELETE FROM task_members WHERE task_id=?", [
         taskId,
@@ -1690,7 +1713,7 @@ export class OperationsService {
         "INSERT INTO audit_events(event_id,actor_user_id,action,resource_type,resource_id,scope_json,correlation_id,before_protected,after_protected) VALUES(?,?,?,?,?,?,?,?,?)",
         [randomUUID(), actor.userId, existing ? "task.updated" : "task.created", "task", taskId,
           JSON.stringify({ divisionId: String(project.division_id), projectId: input.projectId }), randomUUID(),
-          JSON.stringify(existing ?? null), JSON.stringify({ title, assigneeEmployeeId: input.assigneeEmployeeId, supportingMemberCount: supportingMemberIds.length, categoryId: input.categoryId, billing_type: input.billingType ?? existing?.billing_type ?? null })],
+          JSON.stringify(existing ?? null), JSON.stringify({ title, assigneeEmployeeId: input.assigneeEmployeeId, supportingMemberCount: supportingMemberIds.length, categoryId: input.categoryId, billing_type: input.billingType ?? existing?.billing_type ?? null, ...(input.clientId === undefined ? {} : { client_id: input.clientId }) })],
       );
       const previousAssignee = existing ? String(existing.assignee_employee_id) : null;
       if (input.assigneeEmployeeId !== actor.employeeId && input.assigneeEmployeeId !== previousAssignee) {
@@ -1704,7 +1727,9 @@ export class OperationsService {
       }
       return true;
     });
-    if (!saved) return invalid("categoryId", "That category is unavailable.", "Choose an active category.");
+    if (saved === "removed") return absent("Task");
+    if (saved === "categoryId") return invalid("categoryId", "That category is unavailable.", "Choose an active category.");
+    if (saved === "clientId") return invalid("clientId", "That client is unavailable.", "Choose an active client.");
     return this.getTask(userId, taskId);
   }
   async setTaskStatus(userId: string, id: string, status: TaskStatus) {

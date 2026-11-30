@@ -14,7 +14,9 @@ import { NotificationService } from '@/server/notifications/service';
 import { localParts } from '@/lib/calculation/instants';
 import { formatDate, formatDurationDelta, formatTimeRange } from '@/lib/format';
 import { toDurationView, WORK_LOCATION_LABEL } from '@/lib/status';
-import { transitionInputSchema, assignmentInputSchema } from './validation';
+import { transitionInputSchema, assignmentInputSchema, taskDeleteInputSchema } from './validation';
+import { isDeletableTaskStage, type TaskDeleted, type TaskDeleteInput } from '@/contracts/task-deletion';
+import { taskDeletionScope } from './deletion-policy';
 
 type TaskRow = RowDataPacket & { id: string; project_id: string; division_id: string; assignee_employee_id: string; status: TaskStatus; review_state: 'not_required' | 'approved' | 'pending_review' | 'rejected'; version: number; estimated_minutes: number; title: string; is_active: number; project_active: number; accepts_time_entries: number; is_government: number; completed_at: Date | null };
 const missing = () => indistinguishableNotFound('task');
@@ -121,10 +123,45 @@ export class TaskWorkApplication {
             const result = success({ taskId: task.id, version: Number(task.version) + 1 }); await time.remember(actor.userId, 'task.assign', input.idempotencyKey, hash(parsed.data), result); return result;
         });
     }
+    async remove(input: TaskDeleteInput): Promise<Result<TaskDeleted>> {
+        const parsed = taskDeleteInputSchema.safeParse(input);
+        if (!parsed.success) {
+            const issue = parsed.error.issues[0];
+            return invalid(issue.path.join('.'), issue.message);
+        }
+        const command = parsed.data;
+        return this.transaction(async (db, time) => {
+            const on = localParts(this.now(), 'Asia/Dhaka').date;
+            const actor = await this.resolveActor(on);
+            if (!actor) return unauthenticated();
+            await time.lockPeriods();
+            const task = await this.task(db, command.taskId, true);
+            if (!task) return missing();
+            const canDelete = await taskDeletionScope(db, actor, on);
+            if (!canDelete({ divisionId: task.division_id, assigneeId: task.assignee_employee_id, government: Boolean(task.is_government) })) return missing();
+            const fingerprint = hash(command);
+            const replay = await time.replay(actor.userId, 'task.delete', command.idempotencyKey);
+            if (replay) return replay.hash === fingerprint ? replay.result as Result<TaskDeleted> : conflict();
+            if (!task.is_active) return missing();
+            if (Number(task.version) !== command.expectedVersion) return conflict();
+            if (!isDeletableTaskStage(task.status, task.review_state)) {
+                return invalid('taskId', 'Only Pending and In Progress tasks can be deleted.', 'TASK_DELETE_NOT_ALLOWED');
+            }
+            await db.execute('UPDATE tasks SET is_active=FALSE,version=version+1 WHERE id=?', [task.id]);
+            await time.audit({ actorUserId: actor.userId, action: 'task.deleted', resourceType: 'task',
+                resourceId: task.id, employeeId: task.assignee_employee_id, correlationId: randomUUID(),
+                before: { status: task.status, isActive: true, version: Number(task.version) },
+                after: { status: task.status, isActive: false, version: Number(task.version) + 1 },
+            });
+            const result = success({ taskId: task.id });
+            await time.remember(actor.userId, 'task.delete', command.idempotencyKey, fingerprint, result);
+            return result;
+        });
+    }
     async history(taskId: string): Promise<Result<TaskHistoryView>> {
         return this.transaction(async (db, time) => {
             const date = localParts(this.now(), 'Asia/Dhaka').date; const actor = await this.resolveActor(date); if (!actor) return unauthenticated();
-            const task = await this.task(db, taskId); if (!task || !(await this.scope(db, actor, task, date)).read) return missing();
+            const task = await this.task(db, taskId); if (!task?.is_active || !(await this.scope(db, actor, task, date)).read) return missing();
             const [rows] = await db.execute<RowDataPacket[]>("SELECT tr.*,a.after_protected FROM task_status_transitions tr LEFT JOIN audit_events a ON a.resource_id=tr.id AND a.action='task.transition' WHERE tr.task_id=? ORDER BY tr.changed_at_utc,tr.id", [taskId]);
             const items: TaskHistoryItemView[] = rows.map(r => {
                 const recorded = typeof r.after_protected === 'string' ? JSON.parse(r.after_protected) : r.after_protected;

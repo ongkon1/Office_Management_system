@@ -4,6 +4,7 @@ import { createReportingServices } from '@/server/reporting/composition';
 import { handleReportingMutation } from '@/server/reporting/http';
 import { resultResponse } from '@/server/time/http';
 import { invalid } from '@/server/time/validation';
+import { getTaskReport } from '@/server/reporting/task-report';
 export const runtime = 'nodejs';
 let database: ReturnType<typeof createDatabaseClient> | undefined;
 const token = (r: NextRequest) => r.cookies.get(process.env.NODE_ENV === 'production' ? '__Host-office_session' : 'office_session')?.value ?? '';
@@ -18,6 +19,11 @@ export async function GET(request: NextRequest) {
         const s = services(request), q = request.nextUrl.searchParams, id = q.get('id') ?? '';
         if (q.get('view') === 'catalogue')
             return resultResponse(await s.reports.catalogue());
+        if (q.get('view') === 'task-report') {
+            const params = Object.fromEntries(q.entries());
+            delete params.view;
+            return resultResponse(await getTaskReport(s.reports, params));
+        }
         if (q.get('view') === 'exports')
             return resultResponse(id ? await s.exports.get(id) : await s.exports.list());
         if (q.get('view') === 'download') {

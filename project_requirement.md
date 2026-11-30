@@ -211,7 +211,7 @@ Meeting Minutes must be present for every active authenticated role. Record visi
 - `REQ-WORK-017`: Task actual time and estimate variance must be derived from work logs, must not overwrite the estimate, and must not cap actual time at the estimate.
 - `REQ-WORK-018`: The Team Lead task form must include an explicit `Self (me)` assignee option. Selecting it must force the creator and assignee to the authenticated Team Lead, remove supporting members so only that Team Lead can complete or log work against the task, store `review_state = not_required`, send no self-assignment or approval notification, enter no review queue, and follow the normal Pending → In Progress → Completed workflow before accepting work logs.
 - `REQ-WORK-019`: A rejected employee-raised task must remain Pending as its stored task status, appear in the derived Rejected view rather than Pending, accept no work or status transition, and return to `pending_review` only when its current Team Lead or a Super Administrator reopens review with a required reason, optimistic-concurrency check, append-only audit evidence, and a fresh Team Lead notification where the actor is not that lead.
-- `REQ-WORK-020`: When an assignee completes their own In Progress task, the completion flow must require a positive actual duration and completed-work description, save them as an explicit work log for the current Asia/Dhaka business date, and only then submit the separate task transition. A failed or locked work-log save must leave the task In Progress. A Team Lead or Super Administrator completing another employee's task must not create time on that employee's behalf.
+- `REQ-WORK-020`: When an assignee completes their own In Progress task, the completion flow must require a positive actual duration and accept an optional completed-work description. If the description is blank, the completion form must use a work-log summary based on the task title. It must save the work log for the current Asia/Dhaka business date before submitting the separate task transition. A failed or locked work-log save must leave the task In Progress. A Team Lead or Super Administrator completing another employee's task must not create time on that employee's behalf.
 
 ### 5.3 Timesheet Management
 
@@ -439,6 +439,13 @@ Meeting Minutes must be present for every active authenticated role. Record visi
 - `REQ-CONV-011`: Reviewer decisions must be append-only, transactionally serialized, and unique per reviewer role. Open claims must reroute to a replacement effective Team Lead or audibly escalate to parallel review when no lead remains.
 - `REQ-CONV-012`: Submission, rerouting, no-lead escalation, each decision, withdrawal, receipt binding, receipt download, and any future amount change must create protected audit evidence with actor or system identity, reason where applicable, and before/after state.
 - `REQ-CONV-013`: Notifications must use deduplicated safe templates and live authorization. They must not include the business name, client, amount, receipt metadata, or another field that the recipient has not yet been authorized to read.
+
+### 5.20 Clients Directory
+
+- `REQ-CLIENT-DIR-001`: The **Clients** sidebar menu at `/client-directory` must let Super Administrators, HR Managers, and Team Leads list, add, rename, archive, and restore clients. Employees must have read-only access to active clients.
+- `REQ-CLIENT-DIR-002`: Client names must be unique across active and archived records. The system must ignore case and normalize whitespace before accepting a new name.
+- `REQ-CLIENT-DIR-003`: Create Task, Edit Task, and Raise a Task must provide an optional, searchable Select2 client field. New selections must reference an active client. Archiving must preserve existing task links.
+- `REQ-CLIENT-DIR-004`: Client directory changes must be audited. The directory and task references must preserve the separate Client Panel reporting rules in §5.17.
 
 ## 6. Core Workflows
 

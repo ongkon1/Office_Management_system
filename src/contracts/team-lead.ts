@@ -107,8 +107,10 @@ export interface ProjectFormOptionsView {
 }
 
 export interface TeamTaskView {
+  readonly canDelete?: boolean;
   readonly billingType?: import('./task-billing').TaskBillingType | null;
   readonly categoryName?: string | null;
+  readonly client?: import('./meeting-minutes').ClientRef | null;
   readonly id: string;
   /** Required by task mutations so stale screens cannot overwrite newer work. */
   readonly version: number;
@@ -214,6 +216,7 @@ export interface ProjectFormInput {
 export interface TaskFormInput {
   readonly billingType?: import('./task-billing').TaskBillingType;
   readonly categoryId?: string | null;
+  readonly clientId?: string | null;
   readonly title: string;
   readonly projectId: string;
   readonly assigneeEmployeeId: string;

@@ -12,6 +12,8 @@
 
 import type { PermissionKey, RoleKey, SessionUser } from '@/contracts/domain';
 import { effectiveRoleKeys } from './capabilities';
+import { CLIENT_READERS } from '@/contracts/clients';
+import { TASK_REPORT_ROLES } from '@/contracts/task-report';
 import {
   findFlagForRoute,
   isFeatureEnabled,
@@ -103,6 +105,7 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/workload', roles: ['team_lead', 'hr_manager', 'super_admin'] },
   { path: '/requests', roles: ['team_lead', 'hr_manager', 'super_admin'] },
   { path: '/reports', roles: ALL_ROLES },
+  { path: '/reports/tasks', roles: TASK_REPORT_ROLES },
 
   // HR.
   { path: '/hr', roles: ['hr_manager', 'super_admin'] },
@@ -150,6 +153,7 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   // Administration.
   { path: '/admin', roles: ['super_admin'] },
   { path: '/admin/task-categories', roles: ALL_ROLES },
+  { path: '/client-directory', roles: CLIENT_READERS },
   { path: '/admin/holidays', roles: ['super_admin', 'hr_manager'] },
   { path: '/admin/audit', roles: ['super_admin'], permission: 'control.audit.view' },
 ];

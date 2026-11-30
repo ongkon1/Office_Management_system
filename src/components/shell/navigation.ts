@@ -36,6 +36,12 @@ export interface NavGroupDefinition {
 const TASK_CATEGORIES: NavDefinition = {
   key: 'task-categories', label: 'Task Categories', href: '/admin/task-categories', iconKey: 'folder',
 };
+const CLIENTS: NavDefinition = {
+  key: 'client-directory', label: 'Clients', href: '/client-directory', iconKey: 'users',
+};
+const TASK_REPORT: NavDefinition = {
+  key: 'task-report', label: 'Task Report', href: '/reports/tasks', iconKey: 'file-chart-column',
+};
 
 const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
   employee: [
@@ -47,6 +53,7 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
         { key: 'dashboard', label: 'Dashboard', href: '/dashboard', iconKey: 'layout-dashboard', inMobileBottomNav: true },
         { key: 'timesheets', label: 'My Timesheet', href: '/timesheets', iconKey: 'clock', inMobileBottomNav: true },
         { key: 'tasks', label: 'My Tasks', href: '/tasks', iconKey: 'check-square', inMobileBottomNav: true },
+        CLIENTS,
         { key: 'divisions', label: 'My Divisions', href: '/divisions', iconKey: 'building' },
         { key: 'remarks', label: 'Remarks', href: '/remarks', iconKey: 'message-square' },
       ],
@@ -98,6 +105,7 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
         { key: 'team', label: 'My Team', href: '/team', iconKey: 'users', inMobileBottomNav: true },
         { key: 'team-timesheets', label: 'Team Timesheets', href: '/team/timesheets', iconKey: 'clock', inMobileBottomNav: true },
         { key: 'projects', label: 'Projects', href: '/projects', iconKey: 'folder-kanban', inMobileBottomNav: true },
+        CLIENTS,
         { key: 'meeting-minutes', label: 'Meeting Minutes', href: '/meeting-minutes', iconKey: 'clipboard-list', flag: 'meetingMinutes' },
       ],
     },
@@ -134,6 +142,8 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
         { key: 'hr-timesheets', label: 'Timesheets', href: '/hr/timesheets', iconKey: 'clock', inMobileBottomNav: true },
         { key: 'attendance', label: 'Attendance', href: '/attendance', iconKey: 'calendar-check', flag: 'attendance', inMobileBottomNav: true },
         { key: 'reports', label: 'Reports', href: '/reports', iconKey: 'file-chart-column' },
+        TASK_REPORT,
+        CLIENTS,
       ],
     },
     {
@@ -247,7 +257,9 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
         { key: 'tasks', label: 'Tasks', href: '/tasks', iconKey: 'check-square' },
         { key: 'employees', label: 'Employees', href: '/employees', iconKey: 'users', inMobileBottomNav: true },
         { key: 'projects', label: 'Projects', href: '/projects', iconKey: 'folder-kanban' },
+        CLIENTS,
         { key: 'reports', label: 'Reports', href: '/reports', iconKey: 'file-chart-column' },
+        TASK_REPORT,
         { key: 'requisitions', label: 'Requisition', href: '/requisitions', iconKey: 'package-open', flag: 'requisitions' },
         { key: 'conveyance', label: 'Conveyance', href: '/conveyance', iconKey: 'car-front', flag: 'conveyance' },
         { key: 'meeting-minutes', label: 'Meeting Minutes', href: '/meeting-minutes', iconKey: 'clipboard-list', flag: 'meetingMinutes' },

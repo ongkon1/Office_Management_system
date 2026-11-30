@@ -24,9 +24,11 @@ export interface TaskReviewRepository {
   currentLeadForEmployee(employeeId: string): Promise<string | null>;
   projectAvailable(projectId: string, employeeId: string, divisionIds: readonly string[]): Promise<boolean>;
   categoryAvailable(id: string): Promise<boolean>;
+  clientAvailable(id: string): Promise<boolean>;
   insertSelfTask(input: {
     billingType?: TaskBillingType;
     categoryId?: string;
+    clientId?: string;
     employeeId: string;
     projectId: string;
     title: string;
@@ -90,6 +92,7 @@ export class TaskReviewApplicationService {
     input: {
       billingType?: TaskBillingType;
       categoryId?: string | null;
+      clientId?: string | null;
       projectId: string;
       title: string;
       priority: string;
@@ -163,9 +166,16 @@ export class TaskReviewApplicationService {
     if (input.billingType !== undefined && !isTaskBillingType(input.billingType)) {
       return validation('billingType', 'INVALID_BILLING_TYPE', 'Choose Billable or Non-billable.', 'Select a billing type.');
     }
+    if (input.clientId != null && (
+      typeof input.clientId !== 'string' || input.clientId.length !== 36 ||
+      !await this.repo.clientAvailable(input.clientId)
+    )) {
+      return validation('clientId', 'CLIENT_NOT_AVAILABLE', 'That client is unavailable.', 'Choose an active client.');
+    }
     const id = await this.repo.insertSelfTask({
       ...(input.billingType ? { billingType: input.billingType } : {}),
       ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+      ...(input.clientId ? { clientId: input.clientId } : {}),
       employeeId: employee.id,
       projectId: input.projectId,
       title,
@@ -181,7 +191,7 @@ export class TaskReviewApplicationService {
       actorUserId: userId,
       taskId: id,
       before: null,
-      after: { reviewState, ...(input.categoryId ? { categoryId: input.categoryId } : {}), ...(input.billingType ? { billingType: input.billingType } : {}) },
+      after: { reviewState, ...(input.categoryId ? { categoryId: input.categoryId } : {}), ...(input.billingType ? { billingType: input.billingType } : {}), ...(input.clientId ? { clientId: input.clientId } : {}) },
       reason: null,
     });
     if (requiresReview && employee.leadEmployeeId) {

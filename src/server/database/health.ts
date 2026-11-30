@@ -1,14 +1,7 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 
-/**
- * Must move with every reviewed production migration.
- *
- * It was left at `0011` while later reviewed migrations shipped, which made
- * readiness report unhealthy on a correctly migrated database — the opposite
- * of what the probe is for. `0017` is the current conveyance foundation
- * migration.
- */
-export const EXPECTED_DATABASE_MIGRATION = '0017';
+/** Must match the latest migration required by this application release. */
+export const EXPECTED_DATABASE_MIGRATION = '0023';
 
 export interface DatabaseHealth {
   readonly status: 'healthy' | 'unhealthy';

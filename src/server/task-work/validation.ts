@@ -9,3 +9,4 @@ export const transitionInputSchema = z.object({
     idempotencyKey: z.string().trim().min(1).max(128), expectedVersion: z.number().int().positive(),
 }).strict();
 export const assignmentInputSchema = z.object({ taskId: id, assigneeEmployeeId: id, expectedVersion: z.number().int().positive(), idempotencyKey: z.string().trim().min(1).max(128) }).strict();
+export const taskDeleteInputSchema = assignmentInputSchema.omit({ assigneeEmployeeId: true });

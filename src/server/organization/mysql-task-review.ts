@@ -3,6 +3,7 @@ import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql
 import type { RaisedTask, TaskReviewRepository } from './task-review';
 import { primaryLeadOfEmployee } from './department-authority';
 import { isActiveTaskCategory } from './task-categories';
+import { isActiveClient } from './clients';
 
 interface TaskRow extends RowDataPacket {
   id: string;
@@ -108,18 +109,22 @@ export class MysqlTaskReviewRepository implements TaskReviewRepository {
     return isActiveTaskCategory(this.pool, id);
   }
 
+  clientAvailable(id: string) {
+    return isActiveClient(this.pool, id);
+  }
+
   async insertSelfTask(input: Parameters<TaskReviewRepository['insertSelfTask']>[0]) {
     const id = randomUUID();
     await this.pool.execute(
       `INSERT INTO tasks(
         id,project_id,division_id,title,status,priority,assignee_employee_id,
-        creator_employee_id,creator_role,estimated_minutes,due_date,description,review_state,category_id,billing_type
-       ) SELECT ?,p.id,p.division_id,?,'pending',?,?,?,?,?,?,?,?,?,? FROM projects p WHERE p.id=?`,
+        creator_employee_id,creator_role,estimated_minutes,due_date,description,review_state,category_id,billing_type,client_id
+       ) SELECT ?,p.id,p.division_id,?,'pending',?,?,?,?,?,?,?,?,?,?,? FROM projects p WHERE p.id=?`,
       [
         id, input.title, input.priority, input.employeeId, input.employeeId,
         input.requiresReview ? 'employee' : 'team_lead', input.estimatedMinutes,
         input.dueDate || null, input.description,
-        input.requiresReview ? 'pending_review' : 'not_required', input.categoryId ?? null, input.billingType ?? null, input.projectId,
+        input.requiresReview ? 'pending_review' : 'not_required', input.categoryId ?? null, input.billingType ?? null, input.clientId ?? null, input.projectId,
       ],
     );
     return id;
@@ -127,7 +132,7 @@ export class MysqlTaskReviewRepository implements TaskReviewRepository {
 
   async find(id: string) {
     const [rows] = await this.pool.execute<TaskRow[]>(
-      'SELECT id,creator_employee_id,review_state,version FROM tasks WHERE id=? LIMIT 1',
+      'SELECT id,creator_employee_id,review_state,version FROM tasks WHERE id=? AND is_active=TRUE LIMIT 1',
       [id],
     );
     const row = rows[0];
@@ -155,7 +160,7 @@ export class MysqlTaskReviewRepository implements TaskReviewRepository {
       const [result] = await connection.execute<ResultSetHeader>(
         `UPDATE tasks SET review_state=?,reviewer_employee_id=?,reviewed_at=UTC_TIMESTAMP(6),
          review_note=?,version=version+1
-         WHERE id=? AND version=? AND review_state='pending_review'`,
+         WHERE id=? AND is_active=TRUE AND version=? AND review_state='pending_review'`,
         [input.outcome, input.reviewerEmployeeId, input.note, input.taskId, input.expectedVersion],
       );
       if (result.affectedRows !== 1) {
@@ -184,7 +189,7 @@ export class MysqlTaskReviewRepository implements TaskReviewRepository {
     const [result] = await this.pool.execute<ResultSetHeader>(
       `UPDATE tasks SET review_state='pending_review',reviewer_employee_id=NULL,
        reviewed_at=NULL,review_note=NULL,version=version+1
-       WHERE id=? AND version=? AND review_state='rejected'`,
+       WHERE id=? AND is_active=TRUE AND version=? AND review_state='rejected'`,
       [input.taskId, input.expectedVersion],
     );
     return result.affectedRows === 1;

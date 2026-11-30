@@ -38,6 +38,55 @@ beforeAll(async () => {
 });
 afterAll(async () => { await pool?.end(); await database?.dispose(); });
 
+describe('task deletion', () => {
+    const remove = (taskId: string) => ({ taskId, expectedVersion: 1, idempotencyKey: randomUUID() });
+
+    it('removes Pending work for the assignee, their lead, HR on their own task and Super Admin', async () => {
+        for (const [role, assignee] of [['employee', 3], ['team_lead', 3], ['hr_manager', 4], ['super_admin', 7]] as const) {
+            const id = await task('pending', eid(assignee));
+            const command = remove(id);
+            const result = await service(role).remove(command);
+            expect(result.status, JSON.stringify(result)).toBe('success');
+            expect(await service(role).remove(command)).toEqual(result);
+            expect(await rows('SELECT event_id FROM audit_events WHERE resource_id=? AND action=?', [id, 'task.deleted'])).toHaveLength(1);
+        }
+    });
+
+    it('keeps Completed, Rejected, out-of-scope and stale tasks unchanged', async () => {
+        const completed = await task('completed');
+        const rejected = await task();
+        await pool.execute(`UPDATE tasks SET creator_role='employee',review_state='rejected',
+            reviewer_employee_id=?,reviewed_at=UTC_TIMESTAMP(6),review_note='Test rejection' WHERE id=?`, [eid(2), rejected]);
+        expect((await service().remove(remove(completed))).status).toBe('validation_failure');
+        expect((await service().remove(remove(rejected))).status).toBe('validation_failure');
+        const other = await task('pending', eid(7));
+        await pool.execute('INSERT INTO task_members(task_id,employee_id) VALUES(?,?)', [other, eid(3)]);
+        expect(await service().remove(remove(other))).toEqual(await service().remove(remove(randomUUID())));
+        const own = await task();
+        expect((await service('management').remove(remove(own))).status).toBe('not_found');
+        expect((await service().remove({ ...remove(own), expectedVersion: 2 })).status).toBe('conflict');
+        expect((await rows('SELECT is_active FROM tasks WHERE id=?', [own]))[0].is_active).toBe(1);
+    });
+
+    it('hides an In Progress task and preserves its logged time and timesheet totals', async () => {
+        const id = await task('in_progress');
+        const app = new TimeApplication(new MysqlTimeRepository(pool), async () => actor(), now);
+        const saved = await app.save(log(id, 30));
+        expect(saved.status, JSON.stringify(saved)).toBe('success');
+        const before = await app.day(eid(3), date);
+        expect((await service().remove(remove(id))).status).toBe('success');
+        const after = await app.day(eid(3), date);
+        expect(after.status).toBe('success');
+        if (before.status === 'success' && after.status === 'success') {
+            expect(after.data.summary).toEqual(before.data.summary);
+            expect(after.data.context.tasks.some(item => item.id === id)).toBe(false);
+            expect(after.data.context.entries.find(entry => entry.taskId === id)?.archivedTask?.title).toBe('Private task title');
+        }
+        expect((await service().history(id)).status).toBe('not_found');
+        expect((await app.save(log(id, 30))).status).toBe('not_found');
+    });
+});
+
 describe('MBE-0301/0302/0303/0309 transition matrix', () => {
     const roles: RoleKey[] = ['employee', 'team_lead', 'super_admin', 'hr_manager', 'management'];
     const statuses: TaskStatus[] = ['pending', 'in_progress', 'completed'];
@@ -83,6 +132,24 @@ describe('MBE-0301/0302/0303/0309 transition matrix', () => {
 });
 
 describe('MBE-0304/0305/0306 history and actual work', () => {
+    it('saves final work and completes the assignee’s task without separate project membership', async () => {
+        const westernProject = '80000000-0000-4000-8000-000000000003';
+        const westernDivision = '10000000-0000-4000-8000-000000000005';
+        const id = await task('in_progress', eid(3), westernProject);
+        expect(await rows('SELECT id FROM project_members WHERE employee_id=? AND project_id=?', [eid(3), westernProject])).toHaveLength(0);
+        const app = new TimeApplication(new MysqlTimeRepository(pool), async () => actor(), now);
+        const input = { ...log(id, 60), workDate: '2026-10-03', projectId: westernProject, divisionId: westernDivision };
+        const saved = await app.save(input);
+        expect(saved.status, JSON.stringify(saved)).toBe('success');
+        const completed = await service().transition(move(id, 'in_progress', 'completed'));
+        expect(completed.status, JSON.stringify(completed)).toBe('success');
+        expect(await rows('SELECT status FROM tasks WHERE id=?', [id])).toMatchObject([{ status: 'completed' }]);
+        expect(await rows('SELECT active_minutes FROM time_entries WHERE task_id=? AND is_active=TRUE', [id])).toMatchObject([{ active_minutes: 60 }]);
+        const anotherAssignee = await task('in_progress', eid(7), westernProject);
+        const unauthorized = await app.save({ ...input, taskId: anotherAssignee, idempotencyKey: randomUUID() });
+        expect(unauthorized.status).toBe('not_found');
+    });
+
     it('transitions leave every daily total unchanged; actual/variance come only from visible work', async () => {
         const id = await task(); const app = new TimeApplication(new MysqlTimeRepository(pool), async () => actor(), now);
         const before = await app.day(eid(3), date); expect((await service().transition(move(id))).status).toBe('success');

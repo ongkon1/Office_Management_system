@@ -27,11 +27,13 @@ import { PageContainer, PageHeader } from '@/components/layout/page';
 import { employeeTaskService as mockTaskService } from '@/services/runtime/employee';
 import { businessToday } from '@/lib/business-date';
 
-function employeeBoardTask(task: TaskSummaryView): WorkflowBoardTask {
+function employeeBoardTask(task: TaskSummaryView, viewerId?: string | null, canSeeGovernment = false): WorkflowBoardTask {
   return {
     id: task.id,
     version: task.version,
     title: task.title,
+    clientName: task.client?.name,
+    canDelete: Boolean(viewerId && task.assignee?.id === viewerId && (!task.division.isRestricted || canSeeGovernment)),
     href: task.href,
     project: { id: task.project.id, name: task.project.name, code: task.project.code },
     division: { id: task.division.id, name: task.division.name, code: task.division.code },
@@ -90,7 +92,7 @@ export function TaskList({ employeeId }: { employeeId: string }) {
         actions={<RaiseTaskButton onCreated={reload} />}
       />
       <TaskWorkflowBoard
-        tasks={state.data.map(employeeBoardTask)}
+        tasks={state.data.map(task => employeeBoardTask(task, user?.employeeId, user?.permissions.includes('organization.government.view')))}
         actorRole={user?.primaryRole ?? 'employee'}
         viewerUserId={user?.userId ?? ''}
         viewerEmployeeId={user?.employeeId ?? null}
@@ -137,13 +139,13 @@ export function TaskDetail({ taskId }: { taskId: string }) {
 
   const { summary, description, checklist, supportingMembers } = state.data;
   const done = checklist.filter((item) => item.isDone).length;
-  const workflowTask = employeeBoardTask(summary);
+  const workflowTask = employeeBoardTask(summary, user?.employeeId, user?.permissions.includes('organization.government.view'));
 
   return (
     <PageContainer>
       <PageHeader
         title={summary.title}
-        description={summary.categoryName ?? undefined}
+        description={[summary.categoryName, summary.client && `Client: ${summary.client.name}`].filter(Boolean).join(' · ') || undefined}
         crumbs={[{ label: 'My Tasks', href: '/tasks' }, { label: summary.title }]}
         backHref="/tasks"
         backLabel="All tasks"
@@ -205,6 +207,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
         viewerUserId={user?.userId ?? ''}
         viewerEmployeeId={user?.employeeId ?? null}
         onMoved={reload}
+        onDeleted={() => router.replace('/tasks')}
       />
 
       <div className="mt-5 flex flex-col gap-5">

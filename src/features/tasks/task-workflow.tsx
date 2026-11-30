@@ -43,6 +43,8 @@ import { TASK_STATUS_LABEL, WORK_LOCATION_LABEL } from '@/lib/status';
 import { timesheetService as mockTimesheetService } from '@/services/runtime/timesheet';
 import { taskReviewService as mockTaskReviewService } from '@/services/runtime/task-review';
 import { useAsync } from '@/lib/use-async';
+import { isDeletableTaskStage } from '@/contracts/task-deletion';
+import { TaskDeleteButton } from './task-delete-button';
 
 export type TaskBoardView = 'workflow' | 'rejected';
 export type TaskDueFilter = 'all' | 'overdue' | 'upcoming';
@@ -66,6 +68,8 @@ export interface WorkflowBoardTask {
   readonly dueDateLabel: string | null;
   readonly isOverdue: boolean;
   readonly billingLabel?: string;
+  readonly clientName?: string;
+  readonly canDelete?: boolean;
   readonly reviewBlockedReason: string | null;
   /** Whether this viewer may log against the task once it is In Progress. */
   readonly canLogWorkWhenInProgress: boolean;
@@ -181,11 +185,13 @@ function TaskActionButtons({
   actorRole,
   onRequest,
   onReopenReview,
+  onDeleted,
 }: {
   task: WorkflowBoardTask;
   actorRole: RoleKey;
   onRequest: (task: WorkflowBoardTask, toStatus: TaskStatus) => void;
   onReopenReview: (task: WorkflowBoardTask) => void;
+  onDeleted: () => void;
 }) {
   const targets = transitionTargets(task, actorRole);
   return (
@@ -221,6 +227,9 @@ function TaskActionButtons({
           Log work
         </LinkButton>
       )}
+      {task.canDelete && isDeletableTaskStage(task.status, task.reviewState) && (
+        <TaskDeleteButton task={task} onDeleted={onDeleted} />
+      )}
     </div>
   );
 }
@@ -232,6 +241,7 @@ function TaskCard({
   onReopenReview,
   onDragStart,
   onDragEnd,
+  onDeleted,
 }: {
   task: WorkflowBoardTask;
   actorRole: RoleKey;
@@ -239,6 +249,7 @@ function TaskCard({
   onReopenReview: (task: WorkflowBoardTask) => void;
   onDragStart: (task: WorkflowBoardTask) => void;
   onDragEnd: () => void;
+  onDeleted: () => void;
 }) {
   const targets = transitionTargets(task, actorRole);
   return (
@@ -291,6 +302,7 @@ function TaskCard({
 
       <div className="mt-3 flex flex-wrap gap-2">
         {task.billingLabel && <Badge tone="neutral">{task.billingLabel}</Badge>}
+        {task.clientName && <Badge tone="neutral">Client: {task.clientName}</Badge>}
         {task.isOverdue && (
           <Badge tone="danger" icon={<TriangleAlert aria-hidden className="size-3.5" />}>
             Overdue
@@ -340,7 +352,7 @@ function TaskCard({
         </Callout>
       )}
 
-      <TaskActionButtons task={task} actorRole={actorRole} onRequest={onRequest} onReopenReview={onReopenReview} />
+      <TaskActionButtons task={task} actorRole={actorRole} onRequest={onRequest} onReopenReview={onReopenReview} onDeleted={onDeleted} />
     </article>
   );
 }
@@ -465,20 +477,13 @@ function TransitionPanel({
     }
 
     const willLog = canLogOnCompletion && loggedMinutes === null;
-    if (willLog && !completedWork.trim()) {
-      setFailure({
-        status: 'validation_failure', code: 'VALIDATION_FAILED', message: 'Say what you finished.', focusField: 'completedWork',
-        fieldErrors: [{ field: 'completedWork', code: 'REQUIRED', message: 'Describe the work you finished today.', guidance: 'It is saved with the time on your timesheet.' }],
-      });
-      return;
-    }
-
     setSubmitting(true);
     setFailure(null);
     if (willLog) {
+      const workDescription = `Final work on ${task.title}`;
       const saved = await mockTimesheetService.createWorkLog({
         employeeId: viewerEmployeeId, workDate: currentDate, divisionId: task.division.id!, projectId: task.project.id!, taskId: task.id,
-        durationMinutes: logMinutes!, workLocation, workDescription: `Final work on ${task.title}`, completedWork: completedWork.trim(),
+        durationMinutes: logMinutes!, workLocation, workDescription, completedWork: completedWork.trim() || workDescription,
         supportingLink: null, attachmentIds: [], overtimeReason: overtimeReason.trim() || null,
         criticalExplanation: criticalExplanation.trim() || null, source: 'manual', idempotencyKey: workLogKey,
       });
@@ -655,7 +660,7 @@ function TransitionPanel({
                     />
                   </Field>
                 </div>
-                <Field label="What you finished" required error={fieldMessage(failure, 'completedWork')}>
+                <Field label="What you finished (optional)" error={fieldMessage(failure, 'completedWork')}>
                   <Input value={completedWork} onChange={(event) => setCompletedWork(event.target.value)} disabled={submitting} />
                 </Field>
                 {needsOvertimeReason && (
@@ -939,6 +944,7 @@ export function TaskWorkflowBoard({
                   task={task}
                   actorRole={actorRole}
                   onRequest={requestMove}
+                  onDeleted={onMoved}
                   onReopenReview={setReopenTask}
                   onDragStart={() => undefined}
                   onDragEnd={() => undefined}
@@ -997,6 +1003,7 @@ export function TaskWorkflowBoard({
                           task={task}
                           actorRole={actorRole}
                           onRequest={requestMove}
+                          onDeleted={onMoved}
                           onReopenReview={setReopenTask}
                           onDragStart={(dragged) => {
                             setDraggedTaskId(dragged.id);
@@ -1046,6 +1053,7 @@ export function TaskWorkflowBoard({
                         task={task}
                         actorRole={actorRole}
                         onRequest={requestMove}
+                        onDeleted={onMoved}
                         onReopenReview={setReopenTask}
                         onDragStart={() => undefined}
                         onDragEnd={() => undefined}
@@ -1177,6 +1185,7 @@ export function TaskDetailTransitions({
   viewerUserId = '',
   viewerEmployeeId = null,
   onMoved,
+  onDeleted = onMoved,
 }: {
   task: WorkflowBoardTask;
   actorRole: RoleKey;
@@ -1184,12 +1193,13 @@ export function TaskDetailTransitions({
   /** The signed-in employee; completing can log their final work for today. */
   viewerEmployeeId?: string | null;
   onMoved: () => void;
+  onDeleted?: () => void;
 }) {
   const [request, setRequest] = React.useState<TransitionRequest | null>(null);
   const [reopening, setReopening] = React.useState(false);
   return (
     <>
-      <TaskActionButtons task={task} actorRole={actorRole} onRequest={(selected, toStatus) => setRequest({ task: selected, toStatus })} onReopenReview={() => setReopening(true)} />
+      <TaskActionButtons task={task} actorRole={actorRole} onRequest={(selected, toStatus) => setRequest({ task: selected, toStatus })} onReopenReview={() => setReopening(true)} onDeleted={onDeleted} />
       {request && (
         <TransitionPanel
           key={`${request.task.id}:${request.task.status}:${request.toStatus}`}

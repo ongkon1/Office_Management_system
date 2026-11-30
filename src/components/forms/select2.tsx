@@ -20,11 +20,13 @@ function loadSelect2() {
   return plugin;
 }
 
-export function Select2({ options, value, onChange, disabled }: {
+export function Select2({ options, value, onChange, disabled, name = 'categoryId', emptyLabel = 'No category' }: {
   options: readonly SelectOption[];
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  name?: string;
+  emptyLabel?: string;
 }) {
   const field = useField();
   const element = useRef<HTMLSelectElement>(null);
@@ -54,7 +56,7 @@ export function Select2({ options, value, onChange, disabled }: {
       if (disposed) return;
       const control = jquery(select);
       control.select2({ width: '100%', dropdownParent: select.closest<HTMLElement>('[role="dialog"]') ?? document.body });
-      control.on('change.taskCategory', () => change(select.value));
+      control.on('change.officeSelect', () => change(select.value));
       widget.current = control;
       syncAccessibility();
     }).catch(() => {
@@ -62,7 +64,7 @@ export function Select2({ options, value, onChange, disabled }: {
     });
     return () => {
       disposed = true;
-      widget.current?.off('.taskCategory');
+      widget.current?.off('.officeSelect');
       widget.current?.select2('destroy');
       widget.current = null;
     };
@@ -78,7 +80,7 @@ export function Select2({ options, value, onChange, disabled }: {
       <select
         ref={element}
         id={field?.inputId}
-        name="categoryId"
+        name={name}
         aria-describedby={field?.describedBy}
         aria-invalid={field?.invalid || undefined}
         disabled={disabled}
@@ -87,7 +89,7 @@ export function Select2({ options, value, onChange, disabled }: {
         className={cn('h-[var(--control-height)] w-full rounded-md border bg-surface px-3 text-body text-ink',
           field?.invalid ? 'border-danger' : 'border-border-strong')}
       >
-        <option value="">No category</option>
+        <option value="">{emptyLabel}</option>
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     </div>

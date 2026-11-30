@@ -41,6 +41,22 @@ describe('findRule', () => {
 });
 
 describe('checkRouteAccess', () => {
+  it('limits Task Report and its sidebar link to HR and Super Administrators', () => {
+    for (const role of ['employee', 'team_lead', 'hr_manager', 'management', 'super_admin'] as const) {
+      const allowed = role === 'hr_manager' || role === 'super_admin';
+      const items = buildNavigation({ role, flags: DEMO_FEATURE_FLAGS, permissions: [] }).flatMap(group => group.items);
+      expect(items.some(item => item.href === '/reports/tasks')).toBe(allowed);
+      expect(allow('/reports/tasks', userWith(role))).toBe(allowed);
+    }
+  });
+  it('opens the Clients directory from the four permitted role sidebars', () => {
+    const roles = ['employee', 'team_lead', 'hr_manager', 'management', 'super_admin'] as const;
+    for (const role of roles) {
+      const links = buildNavigation({ role, flags: DEMO_FEATURE_FLAGS, permissions: [] }).flatMap(group => group.items);
+      expect(links.filter(link => link.href === '/client-directory')).toHaveLength(role === 'management' ? 0 : 1);
+      expect(allow('/client-directory', userWith(role))).toBe(role !== 'management');
+    }
+  });
   it('shows one Task Categories link and allows the page for every role', () => {
     const roles = ['employee', 'team_lead', 'hr_manager', 'management', 'super_admin'] as const;
     for (const role of roles) {

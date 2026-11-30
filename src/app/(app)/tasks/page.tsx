@@ -13,7 +13,7 @@ import { TeamTaskBoard } from '@/features/team-lead/work-management';
 export default function TasksPage() {
   const { user } = useSession();
   const employeeId = useEmployeeId();
-  if (!employeeId) return null;
   if (user?.primaryRole === 'team_lead' || user?.primaryRole === 'super_admin') return <TeamTaskBoard />;
+  if (!employeeId) return null;
   return <TaskList employeeId={employeeId} />;
 }

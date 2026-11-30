@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 
 vi.mock('@/lib/business-date', () => ({ businessToday: () => '2026-09-02' }));
+const deleteTask = vi.hoisted(() => vi.fn().mockResolvedValue({ status: 'success', data: { taskId: 'tsk-1' } }));
+vi.mock('@/services/server/task-deletion', () => ({ deleteTask }));
 
 import { ToastProvider } from '@/components/feedback/toast';
 import type { RoleKey } from '@/contracts/domain';
@@ -83,6 +85,23 @@ beforeEach(() => {
 });
 
 describe('task workflow board', () => {
+  it.each(['pending', 'in_progress'] as const)('confirms deletion from %s and refreshes the board', async status => {
+    deleteTask.mockClear();
+    const { onMoved } = renderBoard(boardTask({ status, canDelete: true }));
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole('button', { name: 'Delete Model evaluation harness' })[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Delete task?' });
+    expect(deleteTask).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Delete task' }));
+    await waitFor(() => expect(onMoved).toHaveBeenCalledOnce());
+    expect(deleteTask).toHaveBeenCalledWith({ taskId: 'tsk-1', expectedVersion: 1, idempotencyKey: expect.any(String) });
+  });
+
+  it('does not offer deletion on completed tasks', () => {
+    renderBoard(boardTask({ status: 'completed', canDelete: true }));
+    expect(screen.queryByRole('button', { name: 'Delete Model evaluation harness' })).toBeNull();
+  });
+
   it('starts a task with an optional note and offers work logging separately', async () => {
     const user = userEvent.setup();
     renderBoard(boardTask({
@@ -333,6 +352,9 @@ describe('completing a task can log its final work', () => {
     const history = await mockTimesheetService.getTaskHistory('tsk-1');
     if (history.status !== 'success') throw new Error('history');
     expect(history.data.items.filter((item) => item.kind === 'transition').map((item) => item.transition.toStatus)).toContain('completed');
+    expect(history.data.items).toContainEqual(expect.objectContaining({
+      kind: 'work_log', workLog: expect.objectContaining({ completedWork: 'Benchmark results written up' }),
+    }));
     await settleStoreRefresh();
   });
 
@@ -346,14 +368,19 @@ describe('completing a task can log its final work', () => {
     await settleStoreRefresh();
   });
 
-  it('asks what was finished before logging, and logs nothing until it is given', async () => {
+  it('saves the time and completes the task with a blank outcome', async () => {
     const before = await activeToday();
     const { user, dialog, field } = await openComplete();
     await user.type(field, '0:45');
     await user.tab();
     await submitTransition(within(dialog).getByRole('button', { name: 'Complete' }));
-    expect(await within(dialog).findByText('Describe the work you finished today.')).toBeInTheDocument();
-    expect(await activeToday()).toBe(before);
+    await screen.findByText('0:45 was saved as a work log for today; the status change itself added no time.');
+    expect(await activeToday()).toBe(before + 45);
+    const history = await mockTimesheetService.getTaskHistory('tsk-1');
+    if (history.status !== 'success') throw new Error('history');
+    expect(history.data.items).toContainEqual(expect.objectContaining({
+      kind: 'work_log', workLog: expect.objectContaining({ completedWork: 'Final work on Model evaluation harness' }),
+    }));
     await settleStoreRefresh();
   });
 });

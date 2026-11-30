@@ -61,7 +61,7 @@ export class BackendTimesheetService implements TimesheetService {
                     recordKind: isHistoricalClockEntry ? 'historical_clock_entry' as const : 'work_log' as const,
                     division: { id: d.id, name: d.name, code: d.code, isRestricted: d.isRestricted },
                     project: p ? { id: p.id, name: p.name, code: p.code, divisionId: p.divisionId } : null,
-                    task: t ? { id: t.id, title: t.title, projectId: t.projectId, status: t.status } : null,
+                    task: t ? { id: t.id, title: t.title, projectId: t.projectId, status: t.status } : e.archivedTask ?? null,
                     timeRangeLabel: isHistoricalClockEntry
                         ? formatTimeRange(e.startTime!, e.endTime!)
                         : null,

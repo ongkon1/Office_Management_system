@@ -348,6 +348,8 @@ curl -I https://timesheet.example.com/login
 
 For lower downtime, prepare and build a timestamped release directory first, preserve the same secrets, migrate once, switch the service's release path, and restart. Do not run two releases with incompatible schemas at the same time.
 
+Migration `0023_client_directory.sql` adds the `clients` table. If the runtime account uses table-specific grants, ensure it has `SELECT`, `INSERT`, and `UPDATE` on this table before restarting the application.
+
 ## 11. Verification checklist
 
 - [ ] `node --version` reports Node 24.x.

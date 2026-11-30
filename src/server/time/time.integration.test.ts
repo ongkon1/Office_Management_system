@@ -210,9 +210,12 @@ describe('MBE-0203/0204/0206/0209 work-log safeguards', () => {
         const unavailableTask = await lead.save({ ...input('2026-11-08', 60), employeeId: leadEmployee });
         const missingTask = await lead.save({ ...input('2026-11-08', 60), employeeId: leadEmployee, taskId: 'missing' });
         expect(unavailableTask).toEqual(missingTask); expect(unavailableTask.status).toBe('not_found');
-        await pool.execute('UPDATE project_members SET is_active=FALSE WHERE employee_id=? AND project_id=?', [employeeId, input('2026-11-08').projectId]);
-        try { expect(await create('2026-11-08', 60)).toEqual(await app.save({ ...input('2026-11-08', 60), projectId: 'missing' })); }
-        finally { await pool.execute('UPDATE project_members SET is_active=TRUE WHERE employee_id=? AND project_id=?', [employeeId, input('2026-11-08').projectId]); }
+        const unassignedProject = randomUUID();
+        await pool.execute("INSERT INTO projects(id,division_id,project_code,name,status,manager_employee_id) VALUES(?,?,?,'Unassigned project','active',?)",
+            [unassignedProject, divisionId, unassignedProject, leadEmployee]);
+        const unavailableProject = await app.save({ ...input('2026-11-08', 60), projectId: unassignedProject });
+        expect(unavailableProject).toEqual(await app.save({ ...input('2026-11-08', 60), projectId: 'missing' }));
+        expect(unavailableProject.status).toBe('not_found');
     });
     it('deletes permitted logs with transactional summary invalidation', async () => {
         const result = await create('2026-11-09', 60); if (result.status !== 'success') throw new Error(JSON.stringify(result));

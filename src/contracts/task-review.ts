@@ -36,6 +36,7 @@ import type { DurationView } from './view-models';
 export interface EmployeeTaskFormInput {
   readonly billingType?: import('./task-billing').TaskBillingType;
   readonly categoryId?: string | null;
+  readonly clientId?: string | null;
   readonly title: string;
   readonly projectId: string;
   readonly priority: Priority;

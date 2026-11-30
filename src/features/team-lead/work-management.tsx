@@ -32,6 +32,7 @@ import { Tabs, TabPanel } from '@/components/feedback/disclosure';
 import { Field, FormErrorSummary } from '@/components/forms/field';
 import { Checkbox, Input, NumberInput, Select, Textarea } from '@/components/forms/inputs';
 import { TaskCategoryField } from '@/features/tasks/task-category-field';
+import { TaskClientField } from '@/features/tasks/task-client-field';
 import { TaskBillingField } from '@/features/tasks/task-billing-field';
 import { TASK_BILLING_LABELS, TASK_BILLING_OPTIONS } from '@/contracts/task-billing';
 import { FilterBar, MultiSelectFilter } from '@/components/data/filters';
@@ -497,6 +498,7 @@ function TaskForm({
           />
         </Field>
         {!initial && <TaskCategoryField value={form.categoryId} onChange={id => set('categoryId', id)} error={fieldError('categoryId')} />}
+        <TaskClientField value={form.clientId} initial={initial?.client} onChange={id => set('clientId', id)} error={fieldError('clientId')} />
         <TaskBillingField value={billingType} onChange={setBillingType} error={fieldError('billingType')} />
         <Field
           label="Assignee"
@@ -676,6 +678,7 @@ export function TeamTaskBoard() {
 }
 
 export function TeamTaskDetail({ taskId }: { taskId: string }) {
+  const router = useRouter();
   const { user } = useSession();
   const toast = useToast();
   const [editing, setEditing] = React.useState(false);
@@ -703,6 +706,7 @@ export function TeamTaskDetail({ taskId }: { taskId: string }) {
           <>
             <Scope />
             <Badge tone="neutral">{task.billingType ? TASK_BILLING_LABELS[task.billingType] : 'Unclassified'}</Badge>
+            {task.client && <Badge tone="neutral">Client: {task.client.name}</Badge>}
             {task.isOverdue && <Badge tone="danger">Overdue</Badge>}
             <Badge tone="accent">{TASK_STATUS_LABEL[task.status]}</Badge>
           </>
@@ -744,7 +748,7 @@ export function TeamTaskDetail({ taskId }: { taskId: string }) {
         <aside className="space-y-5">
           <Card>
             <CardHeader title="Change status" description="Every move is confirmed and creates no active time." />
-            <TaskDetailTransitions task={workflowTask} actorRole={user ? navigationRole(user) : 'team_lead'} viewerUserId={user?.userId ?? ''} viewerEmployeeId={user?.employeeId ?? null} onMoved={reload} />
+            <TaskDetailTransitions task={workflowTask} actorRole={user ? navigationRole(user) : 'team_lead'} viewerUserId={user?.userId ?? ''} viewerEmployeeId={user?.employeeId ?? null} onMoved={reload} onDeleted={() => router.replace('/tasks')} />
           </Card>
           <Card>
             <CardHeader title="Supporting members" />
@@ -778,6 +782,8 @@ function teamBoardTask(task: TeamTaskView, viewerEmployeeId: string): WorkflowBo
     version: task.version,
     title: task.title,
     billingLabel: task.billingType ? TASK_BILLING_LABELS[task.billingType] : 'Unclassified',
+    clientName: task.client?.name,
+    canDelete: task.canDelete,
     href: `/tasks/${task.id}`,
     project: {
       id: task.projectId,

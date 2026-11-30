@@ -159,18 +159,16 @@ export async function employeesLedBy(
   leadEmployeeId: string,
   onDate: string,
 ): Promise<readonly string[]> {
+  return [...new Set((await placementsLedBy(executor, leadEmployeeId, onDate)).map(row => row.employeeId))];
+}
+
+/** Effective placements, preserving the division for task mutations. */
+export async function placementsLedBy(executor: Executor, leadEmployeeId: string, onDate: string) {
   const [rows] = await executor.execute<AuthorityRow[]>(
     `${AUTHORITY_SELECT} AND (dla.lead_employee_id=? OR (dla.lead_employee_id IS NULL AND a.lead_employee_id=?))`,
     [onDate, onDate, onDate, onDate, leadEmployeeId, leadEmployeeId],
   );
-  return [
-    ...new Set(
-      rows
-        .map(mapRow)
-        .filter((row) => row.leadEmployeeId === leadEmployeeId && row.employeeId !== leadEmployeeId)
-        .map((row) => row.employeeId),
-    ),
-  ];
+  return rows.map(mapRow).filter(row => row.leadEmployeeId === leadEmployeeId && row.employeeId !== leadEmployeeId);
 }
 
 /** The departments one employee is effectively placed in on a date. */

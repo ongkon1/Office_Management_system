@@ -3,6 +3,7 @@ import type { Result } from '@/contracts/results';
 import type { LeaveContext } from '@/lib/calculation/engine';
 import type { ActorPolicyContext } from '@/server/authorization/policy';
 export interface StoredEntry extends TimeEntry {
+    readonly archivedTask?: Pick<Task, 'id' | 'title' | 'projectId' | 'status'>;
     readonly source?: import('@/contracts/work-log').WorkLogSource;
     readonly idempotencyKey?: string;
     readonly attachmentIds: readonly string[];
