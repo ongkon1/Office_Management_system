@@ -275,24 +275,44 @@ describe('leave self-service (FE-0721)', () => {
     }
   });
 
-  it('counts a half day as 0.5 and a range inclusively', async () => {
-    const half = await mockWorkspaceService.submitLeaveRequest(EMPLOYEE, {
+  it('retires Annual Leave from new requests and the displayed balances', async () => {
+    const view = await mockWorkspaceService.getLeaveSelfService(EMPLOYEE);
+    expect(view.status).toBe('success');
+    if (view.status === 'success') {
+      expect(view.data.leaveTypeOptions.map(type => type.value)).not.toContain('annual');
+      expect(view.data.leaveTypeOptions.map(type => type.value)).toContain('earned');
+      expect(view.data.balances.map(balance => balance.typeLabel)).not.toContain('Annual leave');
+    }
+    const request = await mockWorkspaceService.submitLeaveRequest(EMPLOYEE, {
       leaveType: 'annual',
       startDate: '2026-09-23',
       endDate: '2026-09-23',
       portion: 'half_day',
       reason: 'Appointment',
     });
+    expect(request.status).toBe('validation_failure');
+  });
+
+  it('counts a half day as 0.5 and a range inclusively', async () => {
+    const half = await mockWorkspaceService.submitLeaveRequest(EMPLOYEE, {
+      leaveType: 'sick',
+      startDate: '2026-09-23',
+      endDate: '2026-09-23',
+      portion: 'half_day',
+      reason: 'Appointment',
+    });
+    expect(half.status).toBe('success');
     if (half.status !== 'success') return;
     expect(half.data.detail).toContain('0.5 day');
 
     const range = await mockWorkspaceService.submitLeaveRequest(EMPLOYEE, {
-      leaveType: 'annual',
+      leaveType: 'sick',
       startDate: '2026-10-05',
       endDate: '2026-10-07',
       portion: 'full_day',
       reason: 'Family',
     });
+    expect(range.status).toBe('success');
     if (range.status !== 'success') return;
     expect(range.data.detail).toContain('3 days');
   });

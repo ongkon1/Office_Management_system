@@ -48,8 +48,9 @@ import {
 import { toDurationView } from '@/lib/status';
 import {
   DEMO_TODAY,
-  LEAVE_BALANCES,
+  demoLeaveBalances,
   LEAVE_TYPES,
+  ACTIVE_LEAVE_TYPES,
   PROJECTS,
   STANDARD_POLICY,
 } from '@/fixtures';
@@ -870,7 +871,9 @@ export const mockWorkspaceService: WorkspaceService = {
     const employeeId = employeeIdOf(userId);
     if (!employeeId) return notFound('Leave not found.');
 
-    const balances = LEAVE_BALANCES.filter((balance) => balance.employeeId === employeeId);
+    const balances = demoLeaveBalances(employeeId).filter((balance) =>
+      ACTIVE_LEAVE_TYPES.some((type) => type.key === balance.leaveType),
+    );
     return success({
       balances: balances.map((balance) => ({
         typeLabel: leaveTypeLabel(balance.leaveType),
@@ -882,7 +885,7 @@ export const mockWorkspaceService: WorkspaceService = {
         .leaveFor(employeeId)
         .map(leaveSelfView)
         .sort((a, b) => b.startDate.localeCompare(a.startDate)),
-      leaveTypeOptions: LEAVE_TYPES.map((type) => ({
+      leaveTypeOptions: ACTIVE_LEAVE_TYPES.map((type) => ({
         value: type.key,
         label: type.label,
         allowsHalfDay: type.allowsHalfDay,
@@ -909,8 +912,14 @@ export const mockWorkspaceService: WorkspaceService = {
         'Choose an end date on or after the start date.',
       );
     }
-    const type = LEAVE_TYPES.find((item) => item.key === input.leaveType);
-    if (input.portion === 'half_day' && !type?.allowsHalfDay) {
+    if (input.startDate.slice(0, 4) !== input.endDate.slice(0, 4)) {
+      return invalid('endDate', 'A request must stay within one calendar year.', 'Submit one request for each year.');
+    }
+    const type = ACTIVE_LEAVE_TYPES.find((item) => item.key === input.leaveType);
+    if (!type) {
+      return invalid('leaveType', 'This leave type is unavailable.', 'Choose an available leave type.');
+    }
+    if (input.portion === 'half_day' && !type.allowsHalfDay) {
       return invalid(
         'portion',
         `${leaveTypeLabel(input.leaveType)} cannot be taken as a half day.`,
@@ -927,9 +936,8 @@ export const mockWorkspaceService: WorkspaceService = {
 
     const days =
       input.portion === 'half_day' ? 0.5 : daysBetween(input.startDate, input.endDate) + 1;
-    const balance = LEAVE_BALANCES.find(
-      (item) => item.employeeId === employeeId && item.leaveType === input.leaveType,
-    );
+    const balance = demoLeaveBalances(employeeId, Number(input.startDate.slice(0, 4)))
+      .find((item) => item.leaveType === input.leaveType);
     if (balance && days > balance.remainingDays) {
       return {
         status: 'conflict' as const,

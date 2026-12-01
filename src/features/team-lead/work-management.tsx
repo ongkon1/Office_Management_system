@@ -31,6 +31,8 @@ import { Dialog } from '@/components/feedback/overlay';
 import { Tabs, TabPanel } from '@/components/feedback/disclosure';
 import { Field, FormErrorSummary } from '@/components/forms/field';
 import { Checkbox, Input, NumberInput, Select, Textarea } from '@/components/forms/inputs';
+import { Select2 } from '@/components/forms/select2';
+import { clientDirectory } from '@/services/server/clients';
 import { TaskCategoryField } from '@/features/tasks/task-category-field';
 import { TaskClientField } from '@/features/tasks/task-client-field';
 import { TaskBillingField } from '@/features/tasks/task-billing-field';
@@ -77,6 +79,7 @@ function ProjectForm({
   onSaved: (project: TeamProjectView) => void;
 }) {
   const { user } = useSession();
+  const clientsState = useAsync(() => clientDirectory({ action: 'list' }), [user?.userId]).state;
   const [form, setForm] = React.useState<ProjectFormInput>(() => {
     if (initial) {
       return {
@@ -100,6 +103,16 @@ function ProjectForm({
   const [saving, setSaving] = React.useState(false);
   const set = <K extends keyof ProjectFormInput>(key: K, value: ProjectFormInput[K]) => setForm((current) => ({ ...current, [key]: value }));
   const fieldError = (field: string) => errors.find((item) => item.field === field)?.message;
+
+  const clients = clientsState.status === 'success' ? clientsState.data : [];
+  const clientOptions = clients.map(client => ({ value: client.id, label: client.name }));
+  const originalClient = initial?.client ?? '';
+  const originalClientValue = originalClient
+    ? clients.find(client => client.name === originalClient)?.id ?? 'existing-client'
+    : '';
+  if (originalClientValue === 'existing-client') {
+    clientOptions.push({ value: originalClientValue, label: originalClient });
+  }
 
   // People placed in the chosen division. The current manager and members of
   // an existing project stay listed even if their placement has since ended,
@@ -181,8 +194,23 @@ function ProjectForm({
             onChange={(event) => set('managerEmployeeId', event.target.value)}
           />
         </Field>
-        <Field label="Client" error={fieldError('client')}>
-          <Input value={form.client} onChange={(event) => set('client', event.target.value)} />
+        <Field label="Client" error={fieldError('clientId') ?? fieldError('client')} helperText={
+          clientsState.status === 'loading' ? 'Loading clients…'
+            : clientsState.status === 'failure' ? 'Clients are unavailable. Reopen the form to retry.'
+            : !clients.length ? 'No active clients have been added.' : undefined
+        }>
+          <Select2
+            name="clientId"
+            emptyLabel="No client"
+            options={clientOptions}
+            value={form.clientId === undefined ? originalClientValue : form.clientId ?? ''}
+            disabled={clientsState.status !== 'success'}
+            onChange={id => setForm(current => ({
+              ...current,
+              client: id === originalClientValue ? originalClient : clients.find(client => client.id === id)?.name ?? '',
+              clientId: id === originalClientValue ? undefined : id || null,
+            }))}
+          />
         </Field>
         <Field label="Priority" error={fieldError('priority')}>
           <Select value={form.priority} onChange={(event) => set('priority', event.target.value as Priority)} options={PRIORITIES.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) }))} />
@@ -411,13 +439,17 @@ function TaskForm({
     ? projectsState.data.filter((project) => (project.canManage && project.canAddTasks) || project.id === initial?.projectId)
     : [];
   const project = projects.find((item) => item.id === form.projectId);
+  const selfEmployeeId = user?.employeeId ?? '';
   const people = optionsState.status === 'success' && project
     ? optionsState.data.people
       .filter((person) => person.divisionIds.includes(project.division.id))
-      .map((person) => ({ ...person, label: person.value === user?.employeeId ? `${person.label} (me)` : person.label }))
+      .map((person) => ({ ...person, label: person.value === selfEmployeeId ? `${person.label} (me)` : person.label }))
     : [];
-  const selfEmployeeId = user?.employeeId ?? '';
-  const isSelfAssigned = Boolean(selfEmployeeId && form.assigneeEmployeeId === selfEmployeeId);
+  const defaultAssignee = !initial && people.some(person => person.value === selfEmployeeId) ? selfEmployeeId : '';
+  const assigneeEmployeeId = form.assigneeEmployeeId || defaultAssignee;
+  const isSelfAssigned = Boolean(selfEmployeeId && assigneeEmployeeId === selfEmployeeId);
+  // Show the intended default until the selected project's eligible people load.
+  const previewSelf = !initial && user && selfEmployeeId && (!project || optionsState.status === 'loading');
 
   function changeProject(projectId: string) {
     const next = projects.find((item) => item.id === projectId);
@@ -446,7 +478,7 @@ function TaskForm({
     const local = [
       !form.title.trim() ? { field: 'title', message: 'Enter a task title.' } : null,
       !form.projectId ? { field: 'projectId', message: 'Choose a project.' } : null,
-      !form.assigneeEmployeeId ? { field: 'assigneeEmployeeId', message: 'Choose an assignee.' } : null,
+      !assigneeEmployeeId ? { field: 'assigneeEmployeeId', message: 'Choose an assignee.' } : null,
       form.startDate && form.dueDate && form.dueDate < form.startDate ? { field: 'dueDate', message: 'The due date cannot be before the start date.' } : null,
     ].filter(Boolean) as { field: string; message: string }[];
     setErrors(local);
@@ -457,6 +489,7 @@ function TaskForm({
       user?.userId ?? '',
       {
         ...form,
+        assigneeEmployeeId,
         billingType,
         supportingMemberIds: isSelfAssigned ? [] : form.supportingMemberIds,
         checklist: checklistText.split('\n').map((item) => item.trim()).filter(Boolean),
@@ -508,9 +541,10 @@ function TaskForm({
         >
           <Select
             name="assigneeEmployeeId"
-            value={form.assigneeEmployeeId}
+            value={previewSelf ? selfEmployeeId : assigneeEmployeeId}
+            disabled={!project || optionsState.status !== 'success'}
             onChange={(event) => setAssignee(event.target.value)}
-            options={people}
+            options={previewSelf ? [{ value: selfEmployeeId, label: `${user.displayName} (me)` }] : people}
             placeholder={project ? 'Choose an assignee' : 'Choose a project first'}
           />
         </Field>

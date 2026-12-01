@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { transitionInputSchema, assignmentInputSchema, taskDeleteInputSchema } from '@/server/task-work/validation';
+import { transitionInputSchema, assignmentInputSchema, taskDeleteInputSchema, taskEditInputSchema } from '@/server/task-work/validation';
 import type { Result } from '@/contracts/results';
 import { isTrustedMutation } from '@/server/security/request';
 import { entryInputSchema, dateSchema, invalid } from './validation';
@@ -11,6 +11,7 @@ const command = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('task.transition'), input: transitionInputSchema }),
     z.object({ operation: z.literal('task.assign'), input: assignmentInputSchema }),
     z.object({ operation: z.literal('task.delete'), input: taskDeleteInputSchema }),
+    z.object({ operation: z.literal('task.edit'), input: taskEditInputSchema }),
     z.object({ operation: z.literal('draft.convert'), id, expectedVersion: z.number().int().positive(), input: entryInputSchema }),
     z.object({ operation: z.literal('create'), input: entryInputSchema.extend({ idempotencyKey: key }) }),
     z.object({ operation: z.literal('update'), id, input: entryInputSchema.extend({ expectedVersion: z.number().int().positive(), changeReason: z.string().trim().min(1).max(10000) }) }),
@@ -49,6 +50,7 @@ export async function handleTimeMutation(request: Request, services: () => Servi
             case 'task.transition': result = await s.timesheets.transitionTask(c.input); break;
             case 'task.assign': result = await s.tasks.assign(c.input); break;
             case 'task.delete': result = await s.tasks.remove(c.input); break;
+            case 'task.edit': result = await s.tasks.edit(c.input); break;
             case 'draft.convert': result = await s.timesheets.convertDraft(c.id, c.expectedVersion, c.input); break;
             case 'create':
                 result = await s.timesheets.createWorkLog(c.input);

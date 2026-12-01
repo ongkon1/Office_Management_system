@@ -259,6 +259,11 @@ export interface TimesheetMonthView {
   readonly isVerified: boolean;
 }
 
+export interface TimesheetRangeView {
+  readonly days: readonly TimesheetDayRowView[];
+  readonly totals: PeriodTotalsView;
+}
+
 export interface TimesheetDayRowView {
   readonly date: IsoDate;
   readonly dateLabel: string;

@@ -43,7 +43,7 @@ import {
   nextRecordCode,
 } from "@/server/organization/record-codes";
 import { isActiveTaskCategory } from "@/server/organization/task-categories";
-import { isActiveClient } from "@/server/organization/clients";
+import { activeClientName, isActiveClient } from "@/server/organization/clients";
 import { taskDeletionScope } from "@/server/task-work/deletion-policy";
 import { isTaskBillingType } from "@/contracts/task-billing";
 import {
@@ -1344,6 +1344,8 @@ export class OperationsService {
     if (!Number.isInteger(input.completionPercent) || input.completionPercent < 0 || input.completionPercent > 100)
       return invalid("completionPercent", "Progress must be a whole number from 0 to 100.", "Enter the percentage complete.");
     if (input.client.length > 200) return invalid("client", "Keep the client name under 200 characters.", "Shorten the name.");
+    if (input.clientId != null && (typeof input.clientId !== "string" || input.clientId.length !== 36))
+      return invalid("clientId", "That client is unavailable.", "Choose an active client.");
     if (input.notes.length > 5000) return invalid("notes", "Keep notes under 5,000 characters.", "Move long material into a document.");
     const placed = (await this.placedPeople()).filter((person) => person.divisionIds.includes(divisionId));
     const placedIds = new Set(placed.map((person) => person.value));
@@ -1379,7 +1381,7 @@ export class OperationsService {
     if (existing) {
       const was = (key: string) => (existing![key] == null ? "" : existing![key] instanceof Date ? date(existing![key]) : String(existing![key]));
       const compare: [string, string, string][] = [
-        ["name", was("name"), name], ["client", was("client_name"), input.client.trim()],
+        ["name", was("name"), name],
         ["startDate", was("start_date"), input.startDate], ["endDate", was("end_date"), input.endDate ?? ""],
         ["priority", was("priority"), input.priority], ["estimate", was("estimated_minutes"), String(input.estimatedMinutes)],
         ["progress", was("completion_percent"), String(input.completionPercent)], ["notes", was("notes"), input.notes.trim()],
@@ -1394,12 +1396,17 @@ export class OperationsService {
     }
     let code: string | null = null;
     try {
-      await this.transaction(async (connection) => {
+      const saved = await this.transaction(async (connection) => {
+        const clientName = input.clientId
+          ? await activeClientName(connection, input.clientId)
+          : input.clientId === null ? null : input.client.trim() || null;
+        if (input.clientId && clientName === null) return false;
+        if (existing && (existing.client_name ?? null) !== clientName) changedFields.push("client");
         if (existing) {
           await connection.execute(
             `UPDATE projects SET name=?,manager_employee_id=?,client_name=?,start_date=?,end_date=?,priority=?,estimated_minutes=?,completion_percent=?,notes=?,status=?
               ${budget !== undefined ? ",budget_amount=?,currency=?" : ""},version=version+1 WHERE id=?`,
-            [name, input.managerEmployeeId, input.client.trim() || null, input.startDate, input.endDate, input.priority,
+            [name, input.managerEmployeeId, clientName, input.startDate, input.endDate, input.priority,
               input.estimatedMinutes, input.completionPercent, input.notes.trim() || null, status,
               ...(budget !== undefined ? [budget, budget === null ? null : "BDT"] : []), projectId],
           );
@@ -1407,7 +1414,7 @@ export class OperationsService {
           code = await nextRecordCode(connection, "project");
           await connection.execute(
             "INSERT INTO projects(id,name,project_code,division_id,manager_employee_id,client_name,start_date,end_date,priority,estimated_minutes,completion_percent,notes,budget_amount,currency,status,is_active,accepts_time_entries) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',TRUE,TRUE)",
-            [projectId, name, code, divisionId, input.managerEmployeeId, input.client.trim() || null, input.startDate, input.endDate,
+            [projectId, name, code, divisionId, input.managerEmployeeId, clientName, input.startDate, input.endDate,
               input.priority, input.estimatedMinutes, input.completionPercent, input.notes.trim() || null,
               budget ?? null, budget ? "BDT" : null],
           );
@@ -1432,7 +1439,9 @@ export class OperationsService {
             JSON.stringify(existing ? { changedFields } : { name, code, memberCount: memberIds.length })],
         );
         await publishWebhookEvent(connection, { type: "project.changed", resourceId: projectId, sourceKey: `project:${projectId}:${randomUUID()}` });
+        return true;
       });
+      if (!saved) return invalid("clientId", "That client is unavailable.", "Choose an active client.");
     } catch (error) {
       if (isDuplicateKeyError(error))
         return conflict("Another project took that code at the same moment.", "Save again; a new project code is assigned automatically.");

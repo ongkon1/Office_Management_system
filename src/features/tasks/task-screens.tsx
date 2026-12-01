@@ -28,12 +28,14 @@ import { employeeTaskService as mockTaskService } from '@/services/runtime/emplo
 import { businessToday } from '@/lib/business-date';
 
 function employeeBoardTask(task: TaskSummaryView, viewerId?: string | null, canSeeGovernment = false): WorkflowBoardTask {
+  const ownsTask = Boolean(viewerId && task.assignee?.id === viewerId && (!task.division.isRestricted || canSeeGovernment));
   return {
     id: task.id,
     version: task.version,
     title: task.title,
     clientName: task.client?.name,
-    canDelete: Boolean(viewerId && task.assignee?.id === viewerId && (!task.division.isRestricted || canSeeGovernment)),
+    canEdit: ownsTask,
+    canDelete: ownsTask,
     href: task.href,
     project: { id: task.project.id, name: task.project.name, code: task.project.code },
     division: { id: task.division.id, name: task.division.name, code: task.division.code },

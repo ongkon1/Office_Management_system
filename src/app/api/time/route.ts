@@ -22,6 +22,7 @@ export async function GET(request: NextRequest) {
             case 'day': return resultResponse(await s.timesheets.getDay({ employeeId, date: query.get('date') ?? '' }));
             case 'week': return resultResponse(await s.timesheets.getWeek({ employeeId, weekStartDate: query.get('date') ?? '' }));
             case 'month': return resultResponse(await s.timesheets.getMonth({ employeeId, month: query.get('month') ?? '' }));
+            case 'range': return resultResponse(await s.timesheets.getRange({ employeeId, range: { from: query.get('from') ?? '', to: query.get('to') ?? '' } }));
             case 'task-history': return resultResponse(await s.timesheets.getTaskHistory(query.get('id') ?? ''));
             case 'work-log-history': return resultResponse(await s.timesheets.getWorkLogHistory(query.get('id') ?? ''));
             case 'work-log': return resultResponse(await s.timesheets.getWorkLog(query.get('id') ?? ''));

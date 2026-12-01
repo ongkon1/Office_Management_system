@@ -11,6 +11,7 @@ export const serverAdminService:AdminService={
   setDivisionActive:(...args)=>call('setDivisionActive',args),
   listUsers:(...args)=>call('listUsers',args),
   listArchivedUsers:(...args)=>call('listArchivedUsers',args),
+  resetUserPassword:(...args)=>call('resetUserPassword',args),
   updateEmployeeAccessRole:(...args)=>call('updateEmployeeAccessRole',args),
   deactivateUser:(...args)=>call('deactivateUser',args),
   listSessions:(...args)=>call('listSessions',args),

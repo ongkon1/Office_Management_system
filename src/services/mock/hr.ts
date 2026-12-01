@@ -58,7 +58,9 @@ import { ATTENDANCE_LABEL, toDurationView } from '@/lib/status';
 import {
   DEMO_TODAY,
   LEAVE_BALANCES,
+  demoLeaveBalances,
   LEAVE_TYPES,
+  ACTIVE_LEAVE_TYPES,
   PROJECTS,
   STANDARD_POLICY,
 } from '@/fixtures';
@@ -1455,7 +1457,8 @@ export const mockHrService: HrService = {
     if (!canAdminister(userId)) {
       return denied('Leave administration is limited to HR.', 'Return to your dashboard.');
     }
-    const seeded = LEAVE_BALANCES.filter(balance => balance.year === year).map<HrLeaveBalanceView>((balance) => ({
+    const seeded = EMPLOYEES.filter(employee => employee.status === 'active')
+      .flatMap(employee => demoLeaveBalances(employee.id, year)).map<HrLeaveBalanceView>((balance) => ({
         employee: employeeRef(balance.employeeId),
         leaveType: balance.leaveType,
         typeLabel: leaveTypeLabel(balance.leaveType),
@@ -1478,7 +1481,7 @@ export const mockHrService: HrService = {
     }
     return success({
       employees: EMPLOYEES.filter(employee => employee.status === 'active').map(employee => employeeRef(employee.id)).sort((a, b) => a.fullName.localeCompare(b.fullName)),
-      leaveTypes: LEAVE_TYPES.map(type => ({ value: type.key, label: type.label })),
+      leaveTypes: ACTIVE_LEAVE_TYPES.map(type => ({ value: type.key, label: type.label })),
       defaultYear: Number(DEMO_TODAY.slice(0, 4)),
     });
   },
@@ -1494,11 +1497,11 @@ export const mockHrService: HrService = {
     if (!input.reason.trim()) {
       return invalid('reason', 'A reason is required.', 'Explain why this leave balance is being added.');
     }
-    const type = LEAVE_TYPES.find(item => item.key === input.leaveType);
+    const type = ACTIVE_LEAVE_TYPES.find(item => item.key === input.leaveType);
     const employee = EMPLOYEES.find(item => item.id === input.employeeId && item.status === 'active');
     if (!type || !employee) return notFound('Employee or leave type not found.');
     const key = `${input.employeeId}:${input.leaveType}:${input.year}`;
-    const seeded = LEAVE_BALANCES.find(balance => key === `${balance.employeeId}:${balance.leaveType}:${balance.year}`);
+    const seeded = demoLeaveBalances(input.employeeId, input.year).find(balance => balance.leaveType === input.leaveType);
     const current = addedLeaveBalances.get(key) ?? (seeded ? {
       employee: employeeRef(seeded.employeeId), leaveType: seeded.leaveType, typeLabel: leaveTypeLabel(seeded.leaveType), year: seeded.year,
       entitledDays: seeded.entitledDays, consumedDays: seeded.consumedDays, reservedDays: seeded.reservedDays, remainingDays: seeded.remainingDays,

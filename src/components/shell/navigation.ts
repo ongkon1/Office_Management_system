@@ -88,6 +88,7 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
       label: null,
       items: [
         { key: 'dashboard', label: 'Dashboard', href: '/dashboard', iconKey: 'layout-dashboard', inMobileBottomNav: true },
+        TASK_CATEGORIES,
       ],
     },
     {
@@ -138,6 +139,7 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
       label: null,
       items: [
         { key: 'hr-dashboard', label: 'HR Dashboard', href: '/hr', iconKey: 'layout-dashboard', inMobileBottomNav: true },
+        TASK_CATEGORIES,
         { key: 'employees', label: 'Employees', href: '/employees', iconKey: 'users', inMobileBottomNav: true },
         { key: 'hr-timesheets', label: 'Timesheets', href: '/hr/timesheets', iconKey: 'clock', inMobileBottomNav: true },
         { key: 'attendance', label: 'Attendance', href: '/attendance', iconKey: 'calendar-check', flag: 'attendance', inMobileBottomNav: true },
@@ -238,6 +240,7 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
       label: null,
       items: [
         { key: 'dashboard', label: 'Dashboard', href: '/dashboard', iconKey: 'layout-dashboard', inMobileBottomNav: true },
+        TASK_CATEGORIES,
         { key: 'reports', label: 'Reports', href: '/reports', iconKey: 'file-chart-column', inMobileBottomNav: true },
         { key: 'projects', label: 'Projects', href: '/projects', iconKey: 'folder-kanban', inMobileBottomNav: true },
         { key: 'meeting-minutes', label: 'Meeting Minutes', href: '/meeting-minutes', iconKey: 'clipboard-list', flag: 'meetingMinutes' },
@@ -255,6 +258,7 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
         { key: 'dashboard', label: 'Dashboard', href: '/dashboard', iconKey: 'layout-dashboard', inMobileBottomNav: true },
         // Organisation-wide oversight: every task and project, across all divisions.
         { key: 'tasks', label: 'Tasks', href: '/tasks', iconKey: 'check-square' },
+        TASK_CATEGORIES,
         { key: 'employees', label: 'Employees', href: '/employees', iconKey: 'users', inMobileBottomNav: true },
         { key: 'projects', label: 'Projects', href: '/projects', iconKey: 'folder-kanban' },
         CLIENTS,
@@ -364,7 +368,7 @@ export function buildNavigation({
   const usedGroupKeys = new Set<string>();
 
   return NAVIGATION[role]
-    .map<NavGroupView>((group, index, groups) => {
+    .map<NavGroupView>((group) => {
       // A role can legitimately contain multiple groups with the same
       // semantic key (for example, two `primary` sections). React keys must
       // still be unique among siblings or the navigation can duplicate/drop
@@ -380,7 +384,7 @@ export function buildNavigation({
       return {
       key,
       label: group.label,
-      items: (role !== 'employee' && index === groups.length - 1 ? [...group.items, TASK_CATEGORIES] : group.items)
+      items: group.items
         .filter((item) => !item.flag || isFeatureEnabled(flags, item.flag))
         .filter((item) => role === 'super_admin' || !item.permission || permissions.includes(item.permission))
         .map<NavItemView>((item) => ({

@@ -4,6 +4,8 @@ import { MysqlAuthenticationStore } from '@/server/authentication/mysql-store';
 import { BackendUserRoleAdmin } from '@/server/admin/user-role-views';
 import { CRM, CRM_TASK, EMPLOYEE, GOVERNMENT, GOV_PORTAL, GOV_TASK, POWERINAI, USER, data, phase7Database } from '@/server/test/phase7-fixture';
 import { createOperationsService } from './composition';
+import { randomUUID } from 'node:crypto';
+import { hashPassword, secretHash, verifyPassword } from '@/server/security/crypto';
 
 /**
  * A Super Administrator oversees the whole organisation: every task, every
@@ -70,5 +72,39 @@ describe('Super Administrator oversight', () => {
     for (const n of [2, 4]) {
       expect((await new BackendUserRoleAdmin(env.pool, tokens[USER(n)]).getDivision(USER(n), POWERINAI)).status).toBe('permission_denied');
     }
+  });
+
+  it('allows only Super Administrators to reset another password and revokes the old credentials', async () => {
+    const store = new MysqlAuthenticationStore(env.pool);
+    const auth = new AuthenticationService(store);
+    const target = USER(3);
+    const session = data(await auth.issueSession(target, 'password-reset-test', null));
+    const password = randomUUID();
+    const lead = new BackendUserRoleAdmin(env.pool, tokens[USER(2)]);
+    expect((await lead.resetUserPassword(USER(1), target, password)).status).toBe('permission_denied');
+    const admin = new BackendUserRoleAdmin(env.pool, tokens[USER(1)]);
+    expect((await admin.resetUserPassword(USER(1), USER(1), password)).status).toBe('conflict');
+    expect((await admin.resetUserPassword(USER(1), target, 'short')).status).toBe('validation_failure');
+    const [user] = await env.rows('SELECT email_normalized FROM users WHERE id=?', [target]);
+    const oldHash = await hashPassword(randomUUID());
+    await env.pool.execute("INSERT INTO auth_accounts(id,user_id,provider_id,account_id,password_hash) VALUES(?,?,'credential',?,?)",
+      [randomUUID(), target, String(user.email_normalized), oldHash]);
+    const identifierHash = secretHash(String(user.email_normalized));
+    const tokenHash = secretHash(randomUUID());
+    await store.saveReset({ identifierHash, tokenHash, expiresAt: new Date(Date.now() + 60_000) });
+    await env.pool.execute("UPDATE users SET status='locked',failed_login_count=5,locked_until=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 HOUR),two_factor_enabled=TRUE WHERE id=?", [target]);
+
+    expect((await admin.resetUserPassword(USER(1), target, password)).status).toBe('success');
+    const account = await store.findAccountByUserId(target);
+    expect(account).toMatchObject({ state: 'active', failedCount: 0, lockedUntil: null, twoFactorEnabled: true });
+    expect(account!.passwordHash).not.toBe(oldHash);
+    expect(await verifyPassword(password, account!.passwordHash)).toBe(true);
+    expect((await auth.validateSession(session.token)).status).toBe('unauthenticated');
+    expect(await store.consumeReset(identifierHash, tokenHash, 'unused')).toBe(false);
+    const audit = await env.rows("SELECT actor_user_id,before_protected,after_protected FROM audit_events WHERE action='user.password_reset' AND resource_id=?", [target]);
+    expect(audit).toHaveLength(1);
+    expect(audit[0].actor_user_id).toBe(USER(1));
+    expect(JSON.stringify(audit[0])).not.toContain(password);
+    expect(JSON.stringify(audit[0])).not.toContain(account!.passwordHash);
   });
 });

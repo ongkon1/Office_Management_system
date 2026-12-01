@@ -1,5 +1,5 @@
 import type { DailySummary, TimeEntry } from '@/contracts/domain';
-import type { ListQuery, Paginated } from '@/contracts/query';
+import type { DateRange, ListQuery, Paginated } from '@/contracts/query';
 import type { Result } from '@/contracts/results';
 import { success } from '@/contracts/results';
 import type { PeriodService, RemarkService, TimesheetService } from '@/contracts/services';
@@ -8,7 +8,7 @@ import { aggregateSummaries, requiresCriticalExplanation, requiresOvertimeReason
 import { localParts } from '@/lib/calculation/instants';
 import type { WorkLog, WorkLogInput, WorkLogUpdateInput } from '@/contracts/work-log';
 import { toClientContributions } from '@/lib/client-time';
-import { addDays, formatDate, formatDateWithWeekday, formatMonth, formatTimeRange } from '@/lib/format';
+import { addDays, formatDate, formatDateRange, formatDateWithWeekday, formatMonth, formatTimeRange } from '@/lib/format';
 import { toDayStatusView, toDurationView, WORK_LOCATION_LABEL } from '@/lib/status';
 import { hasPermission } from '@/server/authorization/policy';
 import type { TaskWorkApplication } from '@/server/task-work/application';
@@ -101,6 +101,14 @@ export class BackendTimesheetService implements TimesheetService {
         month: string;
     }) { if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.month))
         return invalid('month', 'Choose a valid month.'); const from = `${input.month}-01`; const to = addDays(`${input.month}-28`, new Date(Date.UTC(Number(input.month.slice(0, 4)), Number(input.month.slice(5)), 0)).getUTCDate() - 28); const r = await this.periodRows(input.employeeId, from, to); return r.status === 'success' ? success({ month: input.month, label: formatMonth(input.month), days: r.data.rows, totals: totals(formatMonth(input.month), r.data.summaries), isVerified: r.data.summaries.length > 0 && r.data.summaries.every((s) => s.isLocked) }) : r; }
+    async getRange({ employeeId, range }: { employeeId: string; range: DateRange }) {
+        const result = await this.periodRows(employeeId, range.from, range.to);
+        if (result.status !== 'success') return result;
+        return success({
+            days: result.data.rows,
+            totals: totals(formatDateRange(range.from, range.to), result.data.summaries),
+        });
+    }
     async listEntries(query: ListQuery, workLogsOnly = false): Promise<Result<Paginated<TimeEntry>>> {
         const range = query.filters?.dateRange;
         if (!range)

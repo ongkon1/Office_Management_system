@@ -23,6 +23,7 @@ import { PageContainer, PageHeader } from '@/components/layout/page';
 import { Skeleton } from '@/components/ui/skeleton';
 import { timesheetService as mockTimesheetService } from '@/services/runtime/timesheet';
 import { WorkLogDrawer, type CopiedWorkLogDraft } from './work-log-drawer';
+import { TimesheetDateRange } from './timesheet-date-range';
 
 export function DayView({
   employeeId,
@@ -143,6 +144,7 @@ export function DayView({
   if (state.status === 'failure') {
     return (
       <PageContainer>
+        <TimesheetDateRange key={date} value={{ from: date, to: date }} />
         <EmptyState
           variant="error"
           title="Could not load this day"
@@ -162,8 +164,8 @@ export function DayView({
       <PageHeader
         title={day.dateLabel}
         crumbs={[{ label: 'My Timesheet', href: '/timesheets' }, { label: formatDate(date) }]}
-        backHref="/timesheets"
-        backLabel="All timesheets"
+        backHref="/timesheets?view=history"
+        backLabel="Timesheet history"
         meta={
           <>
             <StatusIndicator status={day.summary.status.status} />
@@ -213,6 +215,10 @@ export function DayView({
           </>
         }
       />
+
+      <div className="mt-5">
+        <TimesheetDateRange key={date} value={{ from: date, to: date }} />
+      </div>
 
       <div className="mt-5 flex flex-col gap-5">
         {day.lockedReason && (

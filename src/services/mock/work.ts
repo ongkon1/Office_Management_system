@@ -15,7 +15,7 @@ import type {
 } from '@/contracts/view-models';
 import { addDays, daysBetween, formatDate, formatDateWithWeekday, formatDurationDelta } from '@/lib/format';
 import { toDurationView, REMARK_STATE_LABEL, TASK_STATUS_LABEL } from '@/lib/status';
-import { DEMO_TODAY, LEAVE_TYPES, STANDARD_POLICY } from '@/fixtures';
+import { ACTIVE_LEAVE_TYPES, DEMO_TODAY, STANDARD_POLICY } from '@/fixtures';
 import { DIVISIONS, findAccountByUserId } from './accounts';
 import { mockStore } from './store';
 import { effectiveLeadForAssignment } from './organization-hierarchy';
@@ -440,7 +440,7 @@ export const mockDashboardService = {
             href: '/wfh',
           }
         : null,
-      leaveBalances: LEAVE_TYPES.map((type) => ({
+      leaveBalances: ACTIVE_LEAVE_TYPES.map((type) => ({
         typeLabel: type.label,
         entitledDays: type.annualEntitlementDays ?? 0,
         consumedDays: 0,

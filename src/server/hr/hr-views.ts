@@ -180,6 +180,7 @@ export class BackendHrViews implements Phase5Views {
             const leaveType = (await tx.leaveTypes()).find(row => row.type_key === parsed.data.leaveType);
             if (!leaveType)
                 return invalid('leaveType', 'Choose an active leave type.');
+            await tx.ensureStandardLeaveBalances(parsed.data.employeeId, parsed.data.year, this.requests.today());
             const existing = (await tx.rows('SELECT * FROM leave_balances WHERE employee_id=? AND leave_type_id=? AND year=? FOR UPDATE', [parsed.data.employeeId, String(leaveType.id), parsed.data.year]))[0];
             const unitMinutes = existing ? Number(existing.unit_minutes) : 420;
             const addedMinutes = parsed.data.days * unitMinutes;

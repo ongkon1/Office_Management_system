@@ -111,16 +111,18 @@ describe('buildNavigation', () => {
     ]);
     expect(employeeHrefs.at(-1)).toBe('/settings');
 
-    expect(hrefsFor({ role: 'team_lead', flags: DEMO_FEATURE_FLAGS, permissions: [] }).slice(0, 5)).toEqual([
+    expect(hrefsFor({ role: 'team_lead', flags: DEMO_FEATURE_FLAGS, permissions: [] }).slice(0, 6)).toEqual([
       '/dashboard',
+      '/admin/task-categories',
       '/timesheets',
       '/tasks',
       '/team',
       '/team/timesheets',
     ]);
 
-    expect(hrefsFor({ role: 'hr_manager', flags: DEMO_FEATURE_FLAGS, permissions: [] }).slice(0, 5)).toEqual([
+    expect(hrefsFor({ role: 'hr_manager', flags: DEMO_FEATURE_FLAGS, permissions: [] }).slice(0, 6)).toEqual([
       '/hr',
+      '/admin/task-categories',
       '/employees',
       '/hr/timesheets',
       '/attendance',
@@ -128,7 +130,11 @@ describe('buildNavigation', () => {
     ]);
 
     const adminHrefs = hrefsFor({ role: 'super_admin', flags: DEMO_FEATURE_FLAGS, permissions: [] });
-    expect(adminHrefs.slice(0, 4)).toEqual(['/dashboard', '/tasks', '/employees', '/projects']);
+    expect(adminHrefs.slice(0, 5)).toEqual(['/dashboard', '/tasks', '/admin/task-categories', '/employees', '/projects']);
+    expect(hrefsFor({ role: 'management', flags: DEMO_FEATURE_FLAGS, permissions: [] }).slice(0, 2)).toEqual([
+      '/dashboard',
+      '/admin/task-categories',
+    ]);
     expect(adminHrefs).toEqual(expect.arrayContaining([
       '/hr',
       '/hr/timesheets',

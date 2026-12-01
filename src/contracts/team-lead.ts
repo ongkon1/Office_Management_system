@@ -198,6 +198,8 @@ export interface ProjectFormInput {
   readonly managerEmployeeId: string;
   readonly memberIds: readonly string[];
   readonly client: string;
+  /** Directory selection for a new client label. Null clears the existing label. */
+  readonly clientId?: string | null;
   readonly startDate: IsoDate;
   readonly endDate: IsoDate | null;
   readonly priority: Priority;

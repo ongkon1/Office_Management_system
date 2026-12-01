@@ -14,9 +14,10 @@ import { NotificationService } from '@/server/notifications/service';
 import { localParts } from '@/lib/calculation/instants';
 import { formatDate, formatDurationDelta, formatTimeRange } from '@/lib/format';
 import { toDurationView, WORK_LOCATION_LABEL } from '@/lib/status';
-import { transitionInputSchema, assignmentInputSchema, taskDeleteInputSchema } from './validation';
+import { transitionInputSchema, assignmentInputSchema, taskDeleteInputSchema, taskEditInputSchema } from './validation';
 import { isDeletableTaskStage, type TaskDeleted, type TaskDeleteInput } from '@/contracts/task-deletion';
 import { taskDeletionScope } from './deletion-policy';
+import { isEmployeeEditableTaskStage, type TaskEdited, type TaskEditInput } from '@/contracts/task-editing';
 
 type TaskRow = RowDataPacket & { id: string; project_id: string; division_id: string; assignee_employee_id: string; status: TaskStatus; review_state: 'not_required' | 'approved' | 'pending_review' | 'rejected'; version: number; estimated_minutes: number; title: string; is_active: number; project_active: number; accepts_time_entries: number; is_government: number; completed_at: Date | null };
 const missing = () => indistinguishableNotFound('task');
@@ -155,6 +156,45 @@ export class TaskWorkApplication {
             });
             const result = success({ taskId: task.id });
             await time.remember(actor.userId, 'task.delete', command.idempotencyKey, fingerprint, result);
+            return result;
+        });
+    }
+    async edit(input: TaskEditInput): Promise<Result<TaskEdited>> {
+        const parsed = taskEditInputSchema.safeParse(input);
+        if (!parsed.success) {
+            const issue = parsed.error.issues[0];
+            return invalid(issue.path.join('.'), issue.message);
+        }
+        const command = parsed.data;
+        return this.transaction(async (db, time) => {
+            const on = localParts(this.now(), 'Asia/Dhaka').date;
+            const actor = await this.resolveActor(on);
+            if (!actor) return unauthenticated();
+            await time.lockPeriods();
+            const task = await this.task(db, command.taskId, true);
+            if (!task?.is_active || !actor.roles.includes('employee') || actor.roles.includes('management') ||
+                !actor.employeeId || actor.employeeId !== task.assignee_employee_id ||
+                (task.is_government && !hasPermission(actor, 'organization.government.view'))) return missing();
+            const fingerprint = hash(command);
+            const replay = await time.replay(actor.userId, 'task.edit', command.idempotencyKey);
+            if (replay) return replay.hash === fingerprint ? replay.result as Result<TaskEdited> : conflict();
+            if (Number(task.version) !== command.expectedVersion) return conflict();
+            if (!isEmployeeEditableTaskStage(task.status, task.review_state))
+                return invalid('taskId', 'Only Pending tasks can be edited.', 'TASK_EDIT_NOT_ALLOWED');
+
+            const after = {
+                title: command.title, description: command.description || null, priority: command.priority,
+                dueDate: command.dueDate, estimatedMinutes: command.estimatedMinutes, version: command.expectedVersion + 1,
+            };
+            await db.execute('UPDATE tasks SET title=?,description=?,priority=?,due_date=?,estimated_minutes=?,version=version+1 WHERE id=?',
+                [after.title, after.description, after.priority, after.dueDate, after.estimatedMinutes, task.id]);
+            await time.audit({ actorUserId: actor.userId, action: 'task.updated', resourceType: 'task', resourceId: task.id,
+                employeeId: actor.employeeId, correlationId: randomUUID(),
+                before: { title: task.title, description: task.description, priority: task.priority, dueDate: task.due_date,
+                    estimatedMinutes: task.estimated_minutes, version: Number(task.version) }, after,
+            });
+            const result = success({ taskId: task.id, version: after.version });
+            await time.remember(actor.userId, 'task.edit', command.idempotencyKey, fingerprint, result);
             return result;
         });
     }

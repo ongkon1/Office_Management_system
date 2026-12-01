@@ -12,10 +12,14 @@ const view = (row: RowDataPacket): DirectoryClient => ({
 });
 
 export async function isActiveClient(db: Pool | PoolConnection, id: string) {
+  return (await activeClientName(db, id)) !== null;
+}
+
+export async function activeClientName(db: Pool | PoolConnection, id: string): Promise<string | null> {
   const [rows] = await db.execute<RowDataPacket[]>(
-    'SELECT id FROM clients WHERE id=? AND is_active=TRUE FOR SHARE', [id],
+    'SELECT name FROM clients WHERE id=? AND is_active=TRUE FOR SHARE', [id],
   );
-  return rows.length === 1;
+  return rows[0] ? String(rows[0].name) : null;
 }
 
 export async function manageClients(

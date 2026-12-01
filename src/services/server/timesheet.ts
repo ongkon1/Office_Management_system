@@ -10,6 +10,7 @@ export const serverTimesheetService:TimesheetService={
   getDay:(input)=>serverGet('/api/time',{view:'day',employeeId:input.employeeId,date:input.date}),
   getWeek:(input)=>serverGet('/api/time',{view:'week',employeeId:input.employeeId,date:input.weekStartDate}),
   getMonth:(input)=>serverGet('/api/time',{view:'month',employeeId:input.employeeId,month:input.month}),
+  getRange:({employeeId,range})=>serverGet('/api/time',{view:'range',employeeId,from:range.from,to:range.to}),
   listWorkLogs:(query)=>serverGet('/api/time',{view:'work-logs',...listQuery(query)}),
   getDailySummaries:(input)=>serverGet('/api/time',{view:'daily-summaries',employeeId:input.employeeId,from:input.range.from,to:input.range.to}),
   createWorkLog:(input)=>serverPost('/api/time',{operation:'create',input}),

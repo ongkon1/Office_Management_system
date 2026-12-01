@@ -129,6 +129,7 @@ export interface DivisionFormInput {
 /* ------------------------------------------------------------------------- */
 
 export interface UserAdminView {
+  readonly canResetPassword?: boolean;
   readonly userId: string;
   readonly employee: EmployeeRef;
   readonly email: string;
@@ -320,6 +321,7 @@ export interface AdminService {
 
   listUsers(userId: string): Promise<Result<readonly UserAdminView[]>>;
   listArchivedUsers(userId: string): Promise<Result<readonly UserAdminView[]>>;
+  resetUserPassword(userId: string, targetUserId: string, password: string): Promise<Result<void>>;
   updateEmployeeAccessRole(
     userId: string,
     targetUserId: string,

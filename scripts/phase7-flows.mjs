@@ -508,7 +508,7 @@ await employee.page.keyboard.press('Escape');
 
 body = await goto(employee.page, '/leave', 1100);
 record(
-  body.includes('Balances') && body.includes('Annual leave'),
+  body.includes('Balances') && /Sick leave/i.test(body),
   'FE-0721',
   'leave balances render',
 );
@@ -518,6 +518,9 @@ record(
   'the half-day requirement adjustment is explained',
 );
 await employee.page.getByRole('button', { name: 'Apply for leave' }).click();
+const leaveTypeSelect = employee.page.getByRole('dialog').getByLabel('Leave type');
+record(!(await leaveTypeSelect.locator('option[value="annual"]').count()), 'FE-0721', 'Annual Leave is absent from the request form');
+await leaveTypeSelect.selectOption('sick');
 await employee.page.waitForTimeout(400);
 dialog = await employee.page.getByRole('dialog').innerText();
 record(

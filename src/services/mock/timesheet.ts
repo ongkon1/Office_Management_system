@@ -644,6 +644,12 @@ const mockTimesheetServiceImpl = {
     return success(view);
   },
 
+  async getRange({ employeeId, range }) {
+    await delay();
+    const summaries = rangeSummaries(employeeId, range.from, range.to);
+    return success({ days: summaries.map(toRowView), totals: toPeriodTotals('Selected dates', summaries) });
+  },
+
   async listWorkLogs(query) {
     await delay();
     const employeeId = query.filters?.employeeIds?.[0];

@@ -52,6 +52,7 @@ import {
   findAccountByUserId,
   listDemoAccounts,
   resetDemoAccountState,
+  setDemoAccountPassword,
   updateDemoAccount,
 } from './accounts';
 import { mockStore } from './store';
@@ -128,6 +129,7 @@ function userViews(archived = false): readonly UserAdminView[] {
     statusLabel:
       account.status === 'active' ? 'Active' : account.status === 'locked' ? 'Locked' : 'Inactive',
     twoFactorEnabled: account.twoFactorEnabled,
+    canResetPassword: account.status !== 'inactive',
     lastLoginLabel: account.lastLoginAt ? formatTimestamp(account.lastLoginAt) : null,
     scopeSummary:
       account.scopedEmployeeIds.length > 0
@@ -666,6 +668,19 @@ const INTEGRATIONS: readonly IntegrationPlaceholderView[] = [
 /* -------------------------------------------------------------------------- */
 
 export const mockAdminService: AdminService = {
+  async resetUserPassword(userId, targetUserId, password) {
+    if (!isAdministrator(userId)) return denied(ADMIN_DENIAL.message, ADMIN_DENIAL.guidance);
+    if (targetUserId === userId) return invalid('password', 'Change your own password in Settings.', 'Use your current password to confirm the change.');
+    if (password.length < 12 || password.length > 128 || !password.trim()) {
+      return invalid('password', 'Enter a new password of 12 to 128 characters.', 'Choose a unique password.');
+    }
+    const target = findAccountByUserId(targetUserId);
+    if (!target || target.status === 'inactive' || !setDemoAccountPassword(targetUserId, password)) {
+      return { status: 'not_found', code: 'NOT_FOUND', message: 'User not found.', resource: 'user' };
+    }
+    updateDemoAccount(targetUserId, account => ({ ...account, status: 'active' }));
+    return success(undefined);
+  },
   async getBranding(userId) {
     await delay();
     if (!isAdministrator(userId)) return denied(ADMIN_DENIAL.message, ADMIN_DENIAL.guidance);

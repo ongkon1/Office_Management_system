@@ -24,6 +24,19 @@ const create = (date: string, minutes = 420) => app.save({ ...input(date, minute
 beforeAll(async () => { db = await createIsolatedDatabase(); await db.connection.query(readFileSync(join(process.cwd(), 'scripts/seed-development.sql'), 'utf8')); const url = new URL(process.env.DATABASE_ADMIN_URL ?? 'mysql://root@127.0.0.1:3306/mysql'); url.pathname = `/${db.name}`; pool = mysql.createPool({ uri: url.toString(), timezone: 'Z', connectionLimit: 6 }); await pool.execute("INSERT INTO project_members(id,project_id,employee_id,effective_from) SELECT UUID(),id,?,'2026-01-01' FROM projects", [employeeId]); repository = new MysqlTimeRepository(pool); app = new TimeApplication(repository, async () => actor, () => now); });
 afterAll(async () => { await pool?.end(); await db?.dispose(); });
 describe('Modify B2 authoritative work-log workflows', () => {
+    it('returns a selected range across a month boundary with existing day authorization', async () => {
+        const service = new BackendTimesheetService(app);
+        const range = { from: '2026-08-31', to: '2026-09-02' };
+        const result = await service.getRange({ employeeId, range });
+        expect(result.status, JSON.stringify(result)).toBe('success');
+        if (result.status === 'success') {
+            expect(result.data.days.map(day => day.date)).toEqual(['2026-08-31', '2026-09-01', '2026-09-02']);
+            expect(result.data.totals.active.minutes).toBe(result.data.days.reduce((total, day) => total + day.active.minutes, 0));
+        }
+        expect((await service.getRange({ employeeId, range: { from: range.to, to: range.from } })).status).toBe('validation_failure');
+        expect((await service.getRange({ employeeId: 'other', range })).status).toBe('not_found');
+    });
+
     it('BE-0403/0404/0406 stores one break and exact integer daily totals', async () => { const r = await create('2026-09-07'); expect(r.status, JSON.stringify(r)).toBe('success'); const day = await app.day(employeeId, '2026-09-07'); expect(day.status).toBe('success'); if (day.status === 'success')
         expect(day.data.summary).toMatchObject({ activeMinutes: 420, breakMinutes: 60, totalMinutes: 480, status: 'complete' }); });
     it('BE-0420 saves idempotently and detects changed retry payloads', async () => { const payload = { ...input('2026-09-08'), idempotencyKey: randomUUID() }; const first = await app.save(payload); expect(first.status, JSON.stringify(first)).toBe('success'); expect(await app.save(payload)).toEqual(first); expect((await app.save({ ...payload, durationMinutes: 419 })).status).toBe('conflict'); });

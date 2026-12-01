@@ -189,6 +189,9 @@ export class RequestApplication {
                     return denied;
                 if (action === 'submit' && !['draft', 'information_requested'].includes(before.state))
                     return conflict('Only a draft or information request can be submitted.');
+                if (action === 'submit' && before.state === 'draft' && 'leaveType' in before
+                    && !(await tx.leaveTypes()).some(type => type.type_key === before.leaveType))
+                    return invalid('leaveType', 'Choose an active leave type.');
                 if (action === 'cancel' && !['draft', 'pending', 'information_requested', 'approved'].includes(before.state))
                     return conflict('This request can no longer be cancelled.');
                 if (range.from < this.today())
@@ -268,7 +271,10 @@ export class RequestApplication {
                     return conflict('Resolve recorded work before approving full-day leave.');
             }
             if (kind === 'leave' && 'leaveType' in before) {
-                const balance = (await tx.balances(before.employeeId, Number(range.from.slice(0, 4)))).find(b => b.type_key === before.leaveType);
+                const year = Number(range.from.slice(0, 4));
+                if (action === 'submit')
+                    await tx.ensureStandardLeaveBalances(before.employeeId, year, this.today());
+                const balance = (await tx.balances(before.employeeId, year)).find(b => b.type_key === before.leaveType);
                 const requestedMinutes = before.requestedMinutes ?? 0;
                 const reserved = (state: RequestWorkflowState) => ['pending', 'information_requested'].includes(state) ? requestedMinutes : 0;
                 const beforeUsed = before.state === 'approved' ? before.approved?.minutes ?? requestedMinutes : 0;

@@ -5,6 +5,9 @@ import userEvent from '@testing-library/user-event';
 vi.mock('@/lib/business-date', () => ({ businessToday: () => '2026-09-02' }));
 const deleteTask = vi.hoisted(() => vi.fn().mockResolvedValue({ status: 'success', data: { taskId: 'tsk-1' } }));
 vi.mock('@/services/server/task-deletion', () => ({ deleteTask }));
+const { editTask, getById } = vi.hoisted(() => ({ editTask: vi.fn(), getById: vi.fn() }));
+vi.mock('@/services/server/task-editing', () => ({ editTask }));
+vi.mock('@/services/runtime/employee', () => ({ employeeTaskService: { getById } }));
 
 import { ToastProvider } from '@/components/feedback/toast';
 import type { RoleKey } from '@/contracts/domain';
@@ -85,6 +88,37 @@ beforeEach(() => {
 });
 
 describe('task workflow board', () => {
+  it('edits an assigned Pending task beside Delete and refreshes after saving', async () => {
+    const task = boardTask({ status: 'pending', canDelete: true, canEdit: true });
+    getById.mockResolvedValue({ status: 'success', data: {
+      summary: { ...task, priority: 'medium', review: { state: 'approved' } },
+      description: 'Original task description',
+    } });
+    editTask.mockResolvedValue({ status: 'success', data: { taskId: task.id, version: 2 } });
+    const { onMoved } = renderBoard(task, vi.fn(), task.assignee!.id);
+    const user = userEvent.setup();
+    const edit = screen.getAllByRole('button', { name: 'Edit Model evaluation harness' })[0];
+    expect(edit.nextElementSibling).toHaveAccessibleName('Delete Model evaluation harness');
+    await user.click(edit);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit task' }));
+    const title = await dialog.findByRole('textbox', { name: /Task title/ });
+    expect(title).toHaveValue(task.title);
+    await user.clear(title);
+    await user.type(title, 'Updated model harness');
+    await user.click(dialog.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(onMoved).toHaveBeenCalledOnce());
+    expect(editTask).toHaveBeenCalledWith({
+      taskId: task.id, expectedVersion: task.version, idempotencyKey: expect.any(String),
+      title: 'Updated model harness', description: 'Original task description',
+      priority: 'medium', dueDate: task.dueDate, estimatedMinutes: task.estimated.minutes,
+    });
+  });
+
+  it('hides Edit after starting a task', () => {
+    renderBoard(boardTask({ status: 'in_progress', canDelete: true, canEdit: true }));
+    expect(screen.queryByRole('button', { name: 'Edit Model evaluation harness' })).toBeNull();
+  });
+
   it.each(['pending', 'in_progress'] as const)('confirms deletion from %s and refreshes the board', async status => {
     deleteTask.mockClear();
     const { onMoved } = renderBoard(boardTask({ status, canDelete: true }));

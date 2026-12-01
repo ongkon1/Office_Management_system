@@ -24,6 +24,7 @@ import { Button, LinkButton } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Avatar } from '@/components/ui/avatar';
 import { ReportsFallback, ReportsLoading } from '@/features/reports/report-catalogue';
+import { ResetUserPasswordDialog } from './reset-user-password-dialog';
 
 const EDITABLE_USER_ROLES: readonly EmployeeAccessRole[] = [
   'employee',
@@ -46,6 +47,7 @@ function isEditableUserRole(role: RoleKey): role is EmployeeAccessRole {
 export function UserAdministration() {
   const { user } = useSession();
   const toast = useToast();
+  const [resetAccount, setResetAccount] = React.useState<UserAdminView | null>(null);
   const [pending, setPending] = React.useState<
     | { readonly kind: 'role'; readonly account: UserAdminView }
     | { readonly kind: 'deactivate'; readonly account: UserAdminView }
@@ -94,6 +96,13 @@ export function UserAdministration() {
   if (state.status === 'loading') return <ReportsLoading label="users" />;
   if (state.status !== 'success') return <ReportsFallback result={state.failure} subject="Users" />;
   const users = state.data;
+  const resetAction = (account: UserAdminView) =>
+    user?.roles.includes('super_admin') && account.canResetPassword && account.userId !== user.userId && (
+      <Button size="sm" variant="secondary" iconLeading={<KeyRound aria-hidden className="size-4" />}
+        aria-label={`Reset password for ${account.employee.fullName}`} onClick={() => setResetAccount(account)}>
+        Reset password
+      </Button>
+    );
 
   return (
     <PageContainer width="full">
@@ -210,6 +219,7 @@ export function UserAdministration() {
             alwaysVisible: true,
             render: (row) => (
               <span className="flex flex-wrap justify-end gap-2">
+                {resetAction(row)}
                 {row.status === 'active' && isEditableUserRole(row.primaryRole) && (
                   <Button
                     size="sm"
@@ -267,6 +277,7 @@ export function UserAdministration() {
               </p>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
+              {resetAction(row)}
               {row.status === 'active' && isEditableUserRole(row.primaryRole) && (
                 <Button
                   size="sm"
@@ -297,6 +308,17 @@ export function UserAdministration() {
           </div>
         )}
       />
+
+      {resetAccount && user && (
+        <ResetUserPasswordDialog administratorId={user.userId} account={resetAccount}
+          onClose={() => setResetAccount(null)}
+          onReset={() => {
+            setResetAccount(null);
+            reload();
+            toast.show({ tone: 'success', title: 'Password reset', description: 'The user has been signed out on all devices.' });
+          }}
+        />
+      )}
 
       <Dialog
         open={pending !== null}

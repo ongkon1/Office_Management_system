@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { localParts } from '@/lib/calculation/instants';
 import { AlertTriangle, CalendarPlus, ShieldAlert } from 'lucide-react';
 import type { AddLeaveBalanceInput, HrRequestRowView, LeaveBalanceFormOptions } from '@/contracts/hr';
 import { hrService as mockHrService } from '@/services/runtime/hr';
@@ -49,7 +50,7 @@ function AddLeaveBalanceDialog({
   const { user } = useSession();
   const toast = useToast();
   const [employeeId, setEmployeeId] = React.useState('');
-  const [leaveType, setLeaveType] = React.useState<AddLeaveBalanceInput['leaveType']>('annual');
+  const [leaveType, setLeaveType] = React.useState<AddLeaveBalanceInput['leaveType'] | ''>('');
   const [year, setYear] = React.useState(options.defaultYear);
   const [days, setDays] = React.useState(1);
   const [reason, setReason] = React.useState('');
@@ -61,7 +62,7 @@ function AddLeaveBalanceDialog({
   if (seedKey !== seededFor) {
     setSeededFor(seedKey);
     setEmployeeId(options.employees[0]?.id ?? '');
-    setLeaveType(options.leaveTypes[0]?.value ?? 'annual');
+    setLeaveType(options.leaveTypes[0]?.value ?? '');
     setYear(options.defaultYear);
     setDays(1);
     setReason('');
@@ -72,6 +73,7 @@ function AddLeaveBalanceDialog({
   const fieldError = (field: string) => errors.find((error) => error.field === field)?.message;
 
   async function submit() {
+    if (!leaveType) return;
     setSaving(true);
     setErrors([]);
     const result = await mockHrService.addLeaveBalance({
@@ -104,7 +106,7 @@ function AddLeaveBalanceDialog({
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={submit} loading={saving}>Add balance</Button>
+          <Button variant="primary" onClick={submit} loading={saving} disabled={!leaveType}>Add balance</Button>
         </>
       }
     >
@@ -461,7 +463,7 @@ export function RequestAdministration({ kind }: { kind: 'wfh' | 'leave' }) {
   const [selected, setSelected] = React.useState<HrRequestRowView | null>(null);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [balanceDialogOpen, setBalanceDialogOpen] = React.useState(false);
-  const [balanceYear, setBalanceYear] = React.useState(() => new Date().getFullYear());
+  const [balanceYear, setBalanceYear] = React.useState(() => Number(localParts(new Date().toISOString(), 'Asia/Dhaka').date.slice(0, 4)));
 
   const { state, reload } = useAsync(
     () => mockHrService.listRequests(user?.userId ?? '', kind),
@@ -479,7 +481,7 @@ export function RequestAdministration({ kind }: { kind: 'wfh' | 'leave' }) {
   const { state: balanceOptionsState } = useAsync(
     () => canAddLeaveBalance
       ? mockHrService.getLeaveBalanceFormOptions(user?.userId ?? '')
-      : Promise.resolve({ status: 'success' as const, data: { employees: [], leaveTypes: [], defaultYear: new Date().getFullYear() } }),
+      : Promise.resolve({ status: 'success' as const, data: { employees: [], leaveTypes: [], defaultYear: Number(localParts(new Date().toISOString(), 'Asia/Dhaka').date.slice(0, 4)) } }),
     [user?.userId, canAddLeaveBalance],
   );
 

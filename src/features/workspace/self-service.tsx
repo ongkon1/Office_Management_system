@@ -9,6 +9,7 @@ import type {
 } from '@/contracts/workspace';
 import { workspaceService as mockWorkspaceService } from '@/services/runtime/workspace';
 import { useAsync } from '@/lib/use-async';
+import { localParts } from '@/lib/calculation/instants';
 import { useSession } from '@/features/access/session-provider';
 import { useToast } from '@/components/feedback/toast';
 import { PageContainer, PageHeader, StickyActionBar } from '@/components/layout/page';
@@ -362,12 +363,15 @@ export function LeaveSelfService() {
   const { user } = useSession();
   const toast = useToast();
   const [open, setOpen] = React.useState(false);
-  const [form, setForm] = React.useState({
-    leaveType: 'annual' as LeaveTypeKey,
-    startDate: '2026-09-15',
-    endDate: '2026-09-15',
-    portion: 'full_day' as DayPortion,
-    reason: '',
+  const [form, setForm] = React.useState(() => {
+    const today = localParts(new Date().toISOString(), 'Asia/Dhaka').date;
+    return {
+      leaveType: '' as LeaveTypeKey | '',
+      startDate: today,
+      endDate: today,
+      portion: 'full_day' as DayPortion,
+      reason: '',
+    };
   });
   const [errors, setErrors] = React.useState<readonly { field: string; message: string }[]>([]);
   const [conflict, setConflict] = React.useState<string | null>(null);
@@ -385,9 +389,10 @@ export function LeaveSelfService() {
   const selectedType = data.leaveTypeOptions.find((option) => option.value === form.leaveType);
 
   async function submit() {
+    if (!selectedType) return;
     setErrors([]);
     setConflict(null);
-    const result = await mockWorkspaceService.submitLeaveRequest(user?.userId ?? '', form);
+    const result = await mockWorkspaceService.submitLeaveRequest(user?.userId ?? '', { ...form, leaveType: selectedType.value });
     if (result.status === 'success') {
       setOpen(false);
       reload();
@@ -431,7 +436,7 @@ export function LeaveSelfService() {
           <Button
             variant="primary"
             onClick={() => setOpen(true)}
-            disabled={!data.canRequest}
+            disabled={!data.canRequest || data.leaveTypeOptions.length === 0}
             iconLeading={<CalendarPlus aria-hidden className="size-4" />}
           >
             Apply for leave
@@ -501,7 +506,7 @@ export function LeaveSelfService() {
             <Button variant="secondary" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={submit}>
+            <Button variant="primary" onClick={submit} disabled={!selectedType}>
               Submit request
             </Button>
           </>
@@ -525,6 +530,7 @@ export function LeaveSelfService() {
           >
             <Select
               value={form.leaveType}
+              placeholder="Choose a leave type"
               options={data.leaveTypeOptions.map((option) => ({
                 value: option.value,
                 label: `${option.label} — ${option.remainingDays} left`,

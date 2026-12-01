@@ -38,6 +38,40 @@ beforeAll(async () => {
 });
 afterAll(async () => { await pool?.end(); await database?.dispose(); });
 
+describe('employee task editing', () => {
+    const input = (taskId: string) => ({
+        taskId, expectedVersion: 1, idempotencyKey: randomUUID(),
+        title: 'Updated task', description: 'Updated details', dueDate: '2026-10-08',
+        priority: 'high' as const, estimatedMinutes: 90,
+    });
+
+    it('updates only editable details and records one audit event for retries', async () => {
+        const id = await task();
+        const command = input(id);
+        const result = await service().edit(command);
+        expect(result).toEqual({ status: 'success', data: { taskId: id, version: 2 } });
+        expect(await service().edit(command)).toEqual(result);
+        expect((await service().edit({ ...command, idempotencyKey: randomUUID() })).status).toBe('conflict');
+        expect((await rows('SELECT * FROM tasks WHERE id=?', [id]))[0]).toMatchObject({
+            title: 'Updated task', description: 'Updated details', priority: 'high', estimated_minutes: 90,
+            version: 2, status: 'pending', project_id: projectId, assignee_employee_id: eid(3), review_state: 'not_required',
+        });
+        expect(await rows('SELECT event_id FROM audit_events WHERE action=? AND resource_id=?', ['task.updated', id])).toHaveLength(1);
+    });
+
+    it('blocks changes to other employees’ tasks and tasks outside Pending', async () => {
+        const other = await task('pending', eid(7));
+        await pool.execute('INSERT INTO task_members(task_id,employee_id) VALUES(?,?)', [other, eid(3)]);
+        expect((await service().edit(input(other))).status).toBe('not_found');
+        const inProgress = await task('in_progress');
+        expect((await service().edit(input(inProgress))).status).toBe('validation_failure');
+        const rejected = await task();
+        await pool.execute(`UPDATE tasks SET creator_role='employee',review_state='rejected',
+            reviewer_employee_id=?,reviewed_at=UTC_TIMESTAMP(6),review_note='Test rejection' WHERE id=?`, [eid(2), rejected]);
+        expect((await service().edit(input(rejected))).status).toBe('validation_failure');
+    });
+});
+
 describe('task deletion', () => {
     const remove = (taskId: string) => ({ taskId, expectedVersion: 1, idempotencyKey: randomUUID() });
 

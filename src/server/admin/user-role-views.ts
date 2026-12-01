@@ -30,10 +30,12 @@ import { hasPermission } from '@/server/authorization/policy';
 import { AuditWriter, MysqlAuditSink } from '@/server/audit/writer';
 import { AuthenticationService } from '@/server/authentication/service';
 import { MysqlAuthenticationStore } from '@/server/authentication/mysql-store';
+import { hashPassword, secretHash } from '@/server/security/crypto';
 
 interface UserRow extends RowDataPacket {
   user_id: string; employee_id: string; employee_code: string; display_name: string; job_title:string|null; image_url:string|null;
   email: string; status: UserAdminView['status']; two_factor_enabled: number;
+  has_password_account: number;
   last_login_at: Date | null; role_key: StoredRoleKey | null;
 }
 interface DivisionRow extends RowDataPacket { user_id: string; id: string; name: string; code: string; restricted: number }
@@ -175,7 +177,8 @@ export class BackendUserRoleAdmin implements AdminService {
 
   private async userViews(archived: boolean): Promise<readonly UserAdminView[]> {
     const [users] = await this.pool.execute<UserRow[]>(`SELECT u.id user_id,e.id employee_id,e.employee_code,e.display_name,e.job_title,u.image_url,u.email,u.status,
-      u.two_factor_enabled,u.last_login_at,r.role_key
+      u.two_factor_enabled,u.last_login_at,r.role_key,
+      EXISTS(SELECT 1 FROM auth_accounts a WHERE a.user_id=u.id AND a.provider_id='credential') has_password_account
       FROM users u JOIN employees e ON e.user_id=u.id
       LEFT JOIN user_roles ur ON ur.user_id=u.id AND ur.effective_from<=CURRENT_DATE AND (ur.effective_to IS NULL OR ur.effective_to>=CURRENT_DATE)
       LEFT JOIN roles r ON r.id=ur.role_id
@@ -199,6 +202,7 @@ export class BackendUserRoleAdmin implements AdminService {
       return {
         userId:first.user_id, employee:{id:first.employee_id,employeeCode:first.employee_code,fullName:first.display_name,designation:first.job_title,avatarUrl:first.image_url}, email:first.email,
         roles, roleLabels:roles.map(role => ROLE_LABEL[role]), primaryRole, status:first.status,
+        canResetPassword: !archived && Boolean(first.has_password_account),
         statusLabel:first.status === 'active' ? 'Active' : first.status === 'locked' ? 'Locked' : 'Inactive',
         twoFactorEnabled:Boolean(first.two_factor_enabled), lastLoginLabel:first.last_login_at ? formatTimestamp(first.last_login_at.toISOString()) : null,
         scopeSummary:ROLE_SCOPE[primaryRole], divisions:divisionRefs,
@@ -215,6 +219,43 @@ export class BackendUserRoleAdmin implements AdminService {
   async listArchivedUsers(userId: string): Promise<Result<readonly UserAdminView[]>> {
     if (!await this.administrator(userId)) return denied();
     return success(await this.userViews(true));
+  }
+
+  async resetUserPassword(userId: string, targetUserId: string, password: string): Promise<Result<void>> {
+    const actor = await this.administrator(userId);
+    if (!actor) return denied();
+    if (typeof targetUserId !== 'string' || !targetUserId || targetUserId.length > 36) return absent();
+    if (targetUserId === actor.userId) return conflict('Change your own password in Settings.', 'Use your current password to confirm the change.');
+    if (typeof password !== 'string' || password.length < 12 || password.length > 128 || !password.trim()) {
+      return invalid('password', 'Enter a new password of 12 to 128 characters.', 'Choose a unique password.');
+    }
+
+    const passwordHash = await hashPassword(password);
+    return this.transaction(async connection => {
+      const [targets] = await connection.execute<(RowDataPacket & {
+        status: 'active' | 'locked'; email_normalized: string; employee_identifier: string | null;
+      })[]>(`SELECT u.status,u.email_normalized,u.employee_identifier FROM users u
+        JOIN employees e ON e.user_id=u.id AND e.status='active'
+        WHERE u.id=? AND u.status IN ('active','locked')
+        AND EXISTS(SELECT 1 FROM auth_accounts a WHERE a.user_id=u.id AND a.provider_id='credential')
+        FOR UPDATE`, [targetUserId]);
+      const target = targets[0];
+      if (!target) return absent();
+      const emailHash = secretHash(target.email_normalized);
+      const employeeHash = target.employee_identifier ? secretHash(target.employee_identifier.trim().toLowerCase()) : emailHash;
+      await connection.execute(`UPDATE auth_verifications SET consumed_at=UTC_TIMESTAMP(6)
+        WHERE purpose='password_reset' AND consumed_at IS NULL AND identifier_hash IN (?,?)`, [emailHash, employeeHash]);
+      await connection.execute("UPDATE auth_accounts SET password_hash=? WHERE user_id=? AND provider_id='credential'", [passwordHash, targetUserId]);
+      await connection.execute(`UPDATE users SET status='active',failed_login_count=0,locked_until=NULL,version=version+1 WHERE id=?`, [targetUserId]);
+      await connection.execute(`UPDATE auth_sessions SET revoked_at=UTC_TIMESTAMP(6)
+        WHERE user_id=? AND revoked_at IS NULL`, [targetUserId]);
+      await new AuditWriter(new MysqlAuditSink(connection)).append({
+        actorUserId: actor.userId, action: 'user.password_reset', resourceType: 'user',
+        resourceId: targetUserId, scope: {}, correlationId: randomUUID(),
+        before: { status: target.status }, after: { status: 'active', sessionsRevoked: true },
+      });
+      return success(undefined);
+    });
   }
 
   async updateEmployeeAccessRole(userId: string, targetUserId: string, role: EmployeeAccessRole) {

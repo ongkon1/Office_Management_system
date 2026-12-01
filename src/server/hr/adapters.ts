@@ -78,6 +78,7 @@ export class BackendLeaveService implements LeaveService {
                 } as const;
             if (!Number.isInteger(year) || year < 1900 || year > 9999)
                 return invalid('year', 'Choose a valid year.');
+            await this.app.repository.ensureStandardLeaveBalances(employeeId, year, this.app.today());
             return success((await this.app.repository.balances(employeeId, year)).map(b => ({
                 employeeId, year, leaveType: b.type_key as LeaveRequest['leaveType'], entitledDays: Number(b.entitled_minutes) / Number(b.unit_minutes), consumedDays: Number(b.used_minutes) / Number(b.unit_minutes), reservedDays: Number(b.reserved_minutes) / Number(b.unit_minutes), remainingDays: (Number(b.entitled_minutes) - Number(b.used_minutes) - Number(b.reserved_minutes)) / Number(b.unit_minutes)
             })));

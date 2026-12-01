@@ -4,6 +4,7 @@ import type { Result } from '@/contracts/results';
 import type { LeaveRequest, WfhRequest, Evaluation, EvaluationPeriod, EvaluationWeighting } from '@/contracts/domain';
 import { MysqlTimeRepository } from '@/server/time/mysql-repository';
 import type { ActorPolicyContext } from '@/server/authorization/policy';
+import { STANDARD_LEAVE_DAYS } from '@/lib/leave-entitlement';
 export type Row = RowDataPacket & Record<string, unknown>;
 export type RequestKind = 'wfh' | 'leave';
 export type HrRequest = (WfhRequest | LeaveRequest) & {
@@ -151,6 +152,21 @@ export class HrRepository {
     async leaveTypes() {
         return this.rows('SELECT * FROM leave_types WHERE is_active=TRUE');
     }
+    async ensureStandardLeaveBalances(employeeId: string, year: number, today: string) {
+        if (!Number.isInteger(year) || year < Number(today.slice(0, 4)) || year > 2100)
+            return;
+        // A new calendar year gets its own rows. Existing top-ups and debits stay intact.
+        await this.execute(`INSERT INTO leave_balances(id,employee_id,leave_type_id,year,entitled_minutes,unit_minutes)
+            SELECT UUID(),e.id,t.id,?,defaults.days * 420,420
+            FROM employees e CROSS JOIN leave_types t
+            JOIN (SELECT 'casual' AS type_key, ? AS days UNION ALL SELECT 'sick', ?) defaults ON defaults.type_key=t.type_key
+            WHERE e.id=? AND e.status='active' AND t.is_active=TRUE
+            ORDER BY t.type_key
+            ON DUPLICATE KEY UPDATE
+                version=leave_balances.version+(leave_balances.entitled_minutes < defaults.days * leave_balances.unit_minutes),
+                entitled_minutes=GREATEST(leave_balances.entitled_minutes,defaults.days * leave_balances.unit_minutes)`,
+            [year, STANDARD_LEAVE_DAYS.casual, STANDARD_LEAVE_DAYS.sick, employeeId]);
+    }
     async balances(employeeId: string, year: number) {
         return this.rows('SELECT b.*,t.type_key FROM leave_balances b JOIN leave_types t ON t.id=b.leave_type_id WHERE b.employee_id=? AND b.year=?', [employeeId, year]);
     }
@@ -163,7 +179,7 @@ export class HrRepository {
                 await this.execute('UPDATE wfh_requests SET division_id=?,wfh_date=?,portion=?,reason=?,planned_tasks=?,contact_availability=?,status=?,payload=?,version=? WHERE id=?', [r.divisionId, r.wfhDate, r.portion, r.reason, r.plannedTasks, r.contactAvailability, status, JSON.stringify(r), r.version, r.id]);
         }
         else if ('leaveType' in r) {
-            const type = (await this.leaveTypes()).find(t => t.type_key === r.leaveType);
+            const [type] = await this.rows('SELECT id FROM leave_types WHERE type_key=?', [r.leaveType]);
             if (!type)
                 throw new Error('Missing leave type');
             if (create)

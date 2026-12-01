@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { TeamMemberView, TeamTaskView } from '@/contracts/team-lead';
@@ -6,6 +6,9 @@ import { toDayStatusView, toDurationView } from '@/lib/status';
 
 const listTasks = vi.hoisted(() => vi.fn());
 const listMembers = vi.hoisted(() => vi.fn());
+const listProjects = vi.hoisted(() => vi.fn());
+const getProjectFormOptions = vi.hoisted(() => vi.fn());
+const saveTask = vi.hoisted(() => vi.fn());
 
 vi.mock('@/features/access/session-provider', () => ({
   useSession: () => ({
@@ -16,7 +19,9 @@ vi.mock('@/features/access/session-provider', () => ({
   }),
 }));
 vi.mock('@/components/feedback/toast', () => ({ useToast: () => ({ show: vi.fn() }) }));
-vi.mock('@/services/runtime/team-lead', () => ({ teamLeadService: { listTasks, listMembers } }));
+vi.mock('@/services/runtime/team-lead', () => ({ teamLeadService: { listTasks, listMembers, listProjects, getProjectFormOptions, saveTask } }));
+vi.mock('@/features/tasks/task-category-field', () => ({ TaskCategoryField: () => null }));
+vi.mock('@/features/tasks/task-client-field', () => ({ TaskClientField: () => null }));
 vi.mock('./task-review-queue', () => ({ TaskReviewQueue: () => null }));
 vi.mock('@/features/tasks/task-workflow', () => ({
   TaskWorkflowBoard: ({ tasks, scopeFilter }: { tasks: readonly { id: string; title: string }[]; scopeFilter?: React.ReactNode }) => (
@@ -77,4 +82,37 @@ describe('Team Lead task owner filter', () => {
     expect(screen.queryByText('Prepare my report')).not.toBeInTheDocument();
     expect(screen.getByText('Review customer notes')).toBeInTheDocument();
   });
+});
+
+it('defaults the task assignee to the creator and saves a selected teammate instead', async () => {
+  const user = userEvent.setup();
+  listTasks.mockResolvedValue({ status: 'success', data: [] });
+  listMembers.mockResolvedValue({ status: 'success', data: [teammate] });
+  listProjects.mockResolvedValue({ status: 'success', data: [
+    { id: 'prj-1', code: 'PRJ-1', name: 'CRM', division: { id: 'div-1' }, canManage: true, canAddTasks: true },
+    { id: 'prj-2', code: 'PRJ-2', name: 'Website', division: { id: 'div-2' }, canManage: true, canAddTasks: true },
+  ] });
+  getProjectFormOptions.mockResolvedValue({ status: 'success', data: { people: [
+    { value: 'emp-lead', label: 'Team Lead', divisionIds: ['div-1'] },
+    { value: 'emp-member', label: 'Nadia Rahman', divisionIds: ['div-1', 'div-2'] },
+  ] } });
+  saveTask.mockResolvedValue({ status: 'success', data: task('created', 'New task', 'emp-member', 'Nadia Rahman') });
+  render(<TeamTaskBoard />);
+
+  await user.click(await screen.findByRole('button', { name: 'New task' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Create task' }));
+  const assignee = dialog.getByLabelText(/Assignee/);
+  expect(assignee).toHaveValue('emp-lead');
+  expect(assignee).toBeDisabled();
+  const project = dialog.getByLabelText(/Project/);
+  await dialog.findByRole('option', { name: /CRM/ });
+  await user.selectOptions(project, 'prj-2');
+  await waitFor(() => expect(assignee).toHaveValue(''));
+  await user.selectOptions(project, 'prj-1');
+  expect(assignee).toHaveValue('emp-lead');
+  await user.selectOptions(assignee, 'emp-member');
+  await user.type(dialog.getByLabelText(/Task title/), 'New task');
+  await user.click(dialog.getByRole('button', { name: 'Create task' }));
+  await waitFor(() => expect(saveTask).toHaveBeenCalledWith('usr-lead',
+    expect.objectContaining({ assigneeEmployeeId: 'emp-member' }), undefined));
 });

@@ -5,12 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Lock } from "lucide-react";
 import type { DayStatus } from "@/contracts/domain";
+import type { DateRange } from "@/contracts/query";
 import type {
   ClientContributionView,
   TimesheetDayRowView,
+  TimesheetRangeView,
 } from "@/contracts/view-models";
 import { cn } from "@/lib/cn";
-import { addDays, formatDate, formatMonth, parseIsoDate } from "@/lib/format";
+import { addDays, formatDate, formatDateRange, formatMonth, parseIsoDate } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 import { sumClientContributions } from "@/lib/client-time";
 import { ATTENDANCE_LABEL } from "@/lib/status";
@@ -35,7 +37,8 @@ import {
   timesheetService as mockTimesheetService,
   weekStart,
 } from "@/services/runtime/timesheet";
-import { DEMO_TODAY } from "@/lib/demo-context";
+import { businessToday, calendarMonthRange } from "@/lib/business-date";
+import { TimesheetDateRange } from "./timesheet-date-range";
 
 const VIEW_TABS = [
   { key: "week", label: "Week" },
@@ -62,10 +65,10 @@ const STATUS_OPTIONS: { value: DayStatus; label: string }[] = [
   { value: "critical", label: "Critical" },
 ];
 
-export function TimesheetViews({ employeeId }: { employeeId: string }) {
+export function TimesheetViews({ employeeId, range }: { employeeId: string; range?: DateRange }) {
   const router = useRouter();
   const [mode, setMode] = React.useState<TimesheetViewMode>("week");
-  const [anchor, setAnchor] = React.useState(DEMO_TODAY);
+  const [anchor, setAnchor] = React.useState(businessToday);
   const [statuses, setStatuses] = React.useState<readonly string[]>([]);
   const [divisions, setDivisions] = React.useState<readonly string[]>([]);
   const [clients, setClients] = React.useState<readonly string[]>([]);
@@ -74,16 +77,16 @@ export function TimesheetViews({ employeeId }: { employeeId: string }) {
   const monthKey = anchor.slice(0, 7);
   const weekFrom = weekStart(anchor);
 
-  const week = useAsync(
-    () => mockTimesheetService.getWeek({ employeeId, weekStartDate: weekFrom }),
-    [employeeId, weekFrom],
+  const weekly = periodKindForView(mode) === "week";
+  const period = range ?? (weekly
+    ? { from: weekFrom, to: addDays(weekFrom, 6) }
+    : calendarMonthRange(anchor));
+  const source = useAsync<TimesheetRangeView>(
+    () => range ? mockTimesheetService.getRange({ employeeId, range })
+      : weekly ? mockTimesheetService.getWeek({ employeeId, weekStartDate: weekFrom })
+      : mockTimesheetService.getMonth({ employeeId, month: monthKey }),
+    [employeeId, range ? "range" : weekly ? "week" : "month", period.from, period.to],
   );
-  const month = useAsync(
-    () => mockTimesheetService.getMonth({ employeeId, month: monthKey }),
-    [employeeId, monthKey],
-  );
-
-  const source = periodKindForView(mode) === "week" ? week : month;
 
   /**
    * Client options come from the period's own rows rather than from a project
@@ -169,7 +172,7 @@ export function TimesheetViews({ employeeId }: { employeeId: string }) {
           <Button
             variant="primary"
             onClick={() => {
-              router.push(`/timesheets/${DEMO_TODAY}`);
+              router.push("/timesheets");
             }}
           >
             Go to today
@@ -178,7 +181,13 @@ export function TimesheetViews({ employeeId }: { employeeId: string }) {
       />
 
       <div className="mt-5 flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <TimesheetDateRange key={`${period.from}:${period.to}`} value={period} />
+        {range ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-body-sm font-medium text-ink">{formatDateRange(range.from, range.to)}</p>
+            <Button variant="link" size="sm" onClick={() => router.push("/timesheets?view=history")}>Browse periods</Button>
+          </div>
+        ) : <div className="flex flex-wrap items-center justify-between gap-3">
           <Tabs
             label="Timesheet views"
             activeKey={mode}
@@ -208,7 +217,7 @@ export function TimesheetViews({ employeeId }: { employeeId: string }) {
               onClick={() => shift(1)}
             />
           </div>
-        </div>
+        </div>}
 
         <div className="flex flex-wrap items-center gap-2">
           <MultiSelectFilter
@@ -266,7 +275,8 @@ export function TimesheetViews({ employeeId }: { employeeId: string }) {
           <EmptyState
             variant="error"
             title="Could not load your timesheet"
-            description="The request failed. Try again, or contact support if this continues."
+            description={source.state.failure.status === "validation_failure"
+              ? source.state.failure.message : "The request failed. Try again, or contact support if this continues."}
             action={{ label: "Try again", onClick: source.reload }}
           />
         )}
@@ -312,7 +322,7 @@ export function TimesheetViews({ employeeId }: { employeeId: string }) {
                     : undefined
                 }
               />
-            ) : mode === "calendar" ? (
+            ) : !range && mode === "calendar" ? (
               <CalendarView days={days} month={monthKey} />
             ) : (
               <DayTable days={days} />
@@ -612,6 +622,7 @@ function CalendarView({
   month: string;
 }) {
   const byDate = new Map(days.map((day) => [day.date, day]));
+  const today = businessToday();
   const first = `${month}-01`;
   const parts = parseIsoDate(first);
   if (!parts) return null;
@@ -650,7 +661,7 @@ function CalendarView({
                 className={cn(
                   "flex min-h-20 flex-col gap-1 rounded-md border border-border p-2",
                   "transition-colors hover:border-border-strong hover:bg-surface-sunken",
-                  date === DEMO_TODAY && "border-accent ring-1 ring-accent",
+                  date === today && "border-accent ring-1 ring-accent",
                 )}
               >
                 <span className="text-caption font-medium text-ink">

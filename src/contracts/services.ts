@@ -70,6 +70,7 @@ import type {
   TeamTimesheetRowView,
   TimesheetDayView,
   TimesheetMonthView,
+  TimesheetRangeView,
   TimesheetWeekView,
 } from './view-models';
 
@@ -206,6 +207,7 @@ export interface TimesheetService {
   getDay(input: { employeeId: string; date: IsoDate }): Promise<Result<TimesheetDayView>>;
   getWeek(input: { employeeId: string; weekStartDate: IsoDate }): Promise<Result<TimesheetWeekView>>;
   getMonth(input: { employeeId: string; month: string }): Promise<Result<TimesheetMonthView>>;
+  getRange(input: { employeeId: string; range: DateRange }): Promise<Result<TimesheetRangeView>>;
   listWorkLogs(query: ListQuery): Promise<Result<Paginated<WorkLog>>>;
   getDailySummaries(input: {
     employeeId: string;

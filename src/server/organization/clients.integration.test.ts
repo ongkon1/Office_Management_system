@@ -4,7 +4,7 @@ import { AuthenticationService } from '@/server/authentication/service';
 import { MysqlAuthenticationStore } from '@/server/authentication/mysql-store';
 import { BackendEmployeeViews } from '@/server/employee/application';
 import { createOperationsService } from '@/server/operations/composition';
-import { CRM, EMPLOYEE, USER, data, phase7Database } from '@/server/test/phase7-fixture';
+import { CRM, EMPLOYEE, POWERINAI, USER, data, phase7Database } from '@/server/test/phase7-fixture';
 import { manageClients } from './clients';
 import { BackendTaskReviewViews } from './task-review-views';
 
@@ -32,6 +32,13 @@ it('enforces directory roles and unique names, and preserves client links across
     auth.issueSession(employee.userId, 'client-test', null),
   ]);
   const operations = createOperationsService(env.pool, data(adminSession).token);
+  const projectInput = {
+    name: 'Project for directory client', divisionId: POWERINAI, managerEmployeeId: EMPLOYEE(2),
+    memberIds: [], client: 'Stale name from form', clientId: client.id, startDate: businessToday(),
+    endDate: null, priority: 'medium' as const, estimatedMinutes: 60, completionPercent: 0, notes: '', budgetAmount: '',
+  };
+  const createdProject = data(await operations.saveProject(admin.userId, projectInput));
+  expect(createdProject.client).toBe(renamed.name);
   const assignedInput = {
     title: 'Assigned client task', projectId: CRM, clientId: client.id,
     assigneeEmployeeId: EMPLOYEE(3), supportingMemberIds: [], startDate: businessToday(),
@@ -53,6 +60,15 @@ it('enforces directory roles and unique names, and preserves client links across
   const archive = { action: 'setActive', id: client.id, isActive: false } as const;
   expect((await manageClients(env.pool, employee, archive)).status).toBe('not_found');
   data(await manageClients(env.pool, admin, archive));
+  expect(await operations.saveProject(admin.userId, projectInput)).toMatchObject({ status: 'validation_failure', focusField: 'clientId' });
+  const retained = data(await operations.saveProject(admin.userId, {
+    ...projectInput, client: renamed.name, clientId: undefined,
+  }, createdProject.id));
+  expect(retained.client).toBe(renamed.name);
+  const cleared = data(await operations.saveProject(admin.userId, {
+    ...projectInput, clientId: null,
+  }, createdProject.id));
+  expect(cleared.client).toBeNull();
   expect(data(await manageClients(env.pool, employee, { action: 'list' }))).toEqual([]);
   expect((await manageClients(env.pool, employee, { action: 'list', includeArchived: true })).status).toBe('not_found');
   expect((await manageClients(env.pool, lead, { action: 'create', name: renamed.name })).status).toBe('validation_failure');

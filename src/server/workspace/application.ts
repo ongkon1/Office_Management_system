@@ -38,6 +38,8 @@ import { MessageApplication } from '@/server/messages/application';
 import { businessDate } from '@/server/supporting/results';
 import { AuthenticationService } from '@/server/authentication/service';
 import { MysqlAuthenticationStore } from '@/server/authentication/mysql-store';
+import { HrRepository } from '@/server/hr/repository';
+import { dateSchema } from '@/server/time/validation';
 
 type Row = RowDataPacket & Record<string, unknown>;
 const EMPTY_EVALUATION: SelfEvaluationFormValues = {
@@ -239,17 +241,22 @@ export class BackendWorkspaceService implements WorkspaceService {
     const all=await this.requestRows(viewer,kind);return success(all.find(row=>row.id===id)!);
   }
 
-  async getLeaveSelfService(userId:string):Promise<Result<LeaveSelfServiceView>>{const viewer=await this.viewer(userId);if(!viewer)return absent('Leave');const requests=await this.requestRows(viewer,'leave');const [rows]=await this.pool.execute<Row[]>(`SELECT lt.type_key,lt.name,lt.allows_half_day,COALESCE(lb.entitled_minutes,0) entitled,COALESCE(lb.used_minutes,0) used,COALESCE(lb.reserved_minutes,0) reserved,COALESCE(lb.unit_minutes,420) unit FROM leave_types lt LEFT JOIN leave_balances lb ON lb.leave_type_id=lt.id AND lb.employee_id=? AND lb.year=YEAR(CURRENT_DATE) WHERE lt.is_active=TRUE ORDER BY lt.name`,[viewer.employeeId]);const options=rows.map(row=>({value:String(row.type_key) as LeaveSelfServiceView['leaveTypeOptions'][number]['value'],label:String(row.name),allowsHalfDay:Boolean(row.allows_half_day),remainingDays:(Number(row.entitled)-Number(row.used)-Number(row.reserved))/Number(row.unit)}));return success({balances:rows.map(row=>({typeLabel:String(row.name),entitledDays:Number(row.entitled)/Number(row.unit),consumedDays:Number(row.used)/Number(row.unit),remainingDays:(Number(row.entitled)-Number(row.used)-Number(row.reserved))/Number(row.unit)})),requests,leaveTypeOptions:options,canRequest:true,disabledReason:null});}
+  async getLeaveSelfService(userId:string):Promise<Result<LeaveSelfServiceView>>{const viewer=await this.viewer(userId);if(!viewer)return absent('Leave');const today=businessDate();const year=Number(today.slice(0,4));await new HrRepository(this.pool).ensureStandardLeaveBalances(viewer.employeeId,year,today);const requests=await this.requestRows(viewer,'leave');const [rows]=await this.pool.execute<Row[]>(`SELECT lt.type_key,lt.name,lt.allows_half_day,COALESCE(lb.entitled_minutes,0) entitled,COALESCE(lb.used_minutes,0) used,COALESCE(lb.reserved_minutes,0) reserved,COALESCE(lb.unit_minutes,420) unit FROM leave_types lt LEFT JOIN leave_balances lb ON lb.leave_type_id=lt.id AND lb.employee_id=? AND lb.year=? WHERE lt.is_active=TRUE ORDER BY lt.name`,[viewer.employeeId,year]);const options=rows.map(row=>({value:String(row.type_key) as LeaveSelfServiceView['leaveTypeOptions'][number]['value'],label:String(row.name),allowsHalfDay:Boolean(row.allows_half_day),remainingDays:(Number(row.entitled)-Number(row.used)-Number(row.reserved))/Number(row.unit)}));return success({balances:rows.map(row=>({typeLabel:String(row.name),entitledDays:Number(row.entitled)/Number(row.unit),consumedDays:Number(row.used)/Number(row.unit),remainingDays:(Number(row.entitled)-Number(row.used)-Number(row.reserved))/Number(row.unit)})),requests,leaveTypeOptions:options,canRequest:true,disabledReason:null});}
   async submitLeaveRequest(userId:string,input:LeaveRequestInput){
     const viewer=await this.viewer(userId);if(!viewer)return absent('Leave');
     if(!input.reason.trim())return invalid('reason','Give a reason for the leave.','A short reason is enough.');
+    if(!dateSchema.safeParse(input.startDate).success)return invalid('startDate','Enter a valid start date.','Choose a date from the calendar.');
+    if(!dateSchema.safeParse(input.endDate).success)return invalid('endDate','Enter a valid end date.','Choose a date from the calendar.');
     if(input.endDate<input.startDate)return invalid('endDate','The end date cannot be before the start date.','Choose an end date on or after the start date.');
+    const year=Number(input.startDate.slice(0,4));
+    if(year!==Number(input.endDate.slice(0,4)))return invalid('endDate','A request must stay within one calendar year.','Submit one request for each year.');
     if(input.portion==='half_day'&&input.startDate!==input.endDate)return invalid('portion','A half day covers one date.','Use the same start and end date.');
     const connection=await this.pool.getConnection();
     const id=randomUUID();
     try{
       await connection.beginTransaction();
-      const [types]=await connection.execute<Row[]>('SELECT id,allows_half_day,is_paid FROM leave_types WHERE type_key=? AND is_active=TRUE FOR UPDATE',[input.leaveType]);
+      await new HrRepository(this.pool,connection).ensureStandardLeaveBalances(viewer.employeeId,year,businessDate());
+      const [types]=await connection.execute<Row[]>('SELECT id,allows_half_day,is_paid FROM leave_types WHERE type_key=? AND is_active=TRUE FOR SHARE',[input.leaveType]);
       if(!types[0]){await connection.rollback();return invalid('leaveType','Choose an active leave type.','Select a leave type from the list.');}
       if(input.portion==='half_day'&&!types[0].allows_half_day){await connection.rollback();return invalid('portion','This leave type does not allow half days.','Choose a full day.');}
       const [days]=await connection.execute<Row[]>('SELECT DATEDIFF(?,?)+1 days',[input.endDate,input.startDate]);

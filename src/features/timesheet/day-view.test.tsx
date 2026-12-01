@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '@/components/feedback/toast';
@@ -7,8 +7,9 @@ import { mockStore } from '@/services/mock/store';
 import { mockTimesheetService } from '@/services/mock/timesheet';
 import { DayView } from './day-view';
 
+const push = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }));
 
 const sourceInput = (): WorkLogInput => ({
@@ -34,6 +35,17 @@ beforeEach(() => {
 });
 
 describe('timesheet day copy-work flow', () => {
+  it('opens a custom date range from the daily timesheet', async () => {
+    const user = userEvent.setup();
+    render(<ToastProvider><DayView employeeId="emp-1001" date="2026-09-30" /></ToastProvider>);
+    await user.click(await screen.findByRole('button', { name: /Date range/ }));
+    const picker = within(screen.getByRole('dialog', { name: 'Date range filter' }));
+    fireEvent.change(picker.getByLabelText('From'), { target: { value: '2026-09-29' } });
+    fireEvent.change(picker.getByLabelText('To'), { target: { value: '2026-10-02' } });
+    await user.click(screen.getByRole('button', { name: 'Apply dates' }));
+    expect(push).toHaveBeenCalledWith('/timesheets?from=2026-09-29&to=2026-10-02');
+  });
+
   it('shows preserved historical ranges as explicitly read-only records', async () => {
     render(
       <ToastProvider>

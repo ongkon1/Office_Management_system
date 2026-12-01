@@ -28,6 +28,7 @@ import type {
   WorkPolicy,
 } from '@/contracts/domain';
 import { daysBetween } from '@/lib/format';
+import { STANDARD_LEAVE_DAYS } from '@/lib/leave-entitlement';
 
 export const DEMO_TODAY = '2026-09-02';
 
@@ -887,11 +888,13 @@ export const DAY_REASONS: Readonly<
 
 export const LEAVE_TYPES: readonly LeaveType[] = [
   { key: 'annual', label: 'Annual leave', isPaid: true, allowsHalfDay: true, annualEntitlementDays: 20 },
-  { key: 'sick', label: 'Sick leave', isPaid: true, allowsHalfDay: true, annualEntitlementDays: 14 },
-  { key: 'casual', label: 'Casual leave', isPaid: true, allowsHalfDay: true, annualEntitlementDays: 10 },
+  { key: 'sick', label: 'Sick leave', isPaid: true, allowsHalfDay: true, annualEntitlementDays: STANDARD_LEAVE_DAYS.sick },
+  { key: 'casual', label: 'Casual leave', isPaid: true, allowsHalfDay: true, annualEntitlementDays: STANDARD_LEAVE_DAYS.casual },
   { key: 'unpaid', label: 'Unpaid leave', isPaid: false, allowsHalfDay: true, annualEntitlementDays: null },
   { key: 'earned', label: 'Earned leave', isPaid: true, allowsHalfDay: true, annualEntitlementDays: null },
 ];
+
+export const ACTIVE_LEAVE_TYPES = LEAVE_TYPES.filter((type) => type.key !== 'annual');
 
 function balance(
   employeeId: string,
@@ -925,6 +928,17 @@ export const LEAVE_BALANCES: readonly LeaveBalance[] = [
   balance('emp-1004', 'sick', 14, 0),
   balance('emp-1004', 'casual', 10, 1),
 ];
+
+export function demoLeaveBalances(employeeId: string, year = Number(DEMO_TODAY.slice(0, 4))): readonly LeaveBalance[] {
+  const fixtureBalances = LEAVE_BALANCES.filter((item) => item.employeeId === employeeId && item.year === year);
+  if (year < Number(DEMO_TODAY.slice(0, 4))) return fixtureBalances;
+  const standardBalances = ACTIVE_LEAVE_TYPES.flatMap((type) => {
+    if (type.annualEntitlementDays === null) return [];
+    const existing = fixtureBalances.find((item) => item.leaveType === type.key);
+    return [{ ...balance(employeeId, type.key, type.annualEntitlementDays, existing?.consumedDays ?? 0, existing?.reservedDays ?? 0), year }];
+  });
+  return [...fixtureBalances.filter(item => !standardBalances.some(standard => standard.leaveType === item.leaveType)), ...standardBalances];
+}
 
 function leaveRequest(
   id: string,

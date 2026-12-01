@@ -45,6 +45,8 @@ import { taskReviewService as mockTaskReviewService } from '@/services/runtime/t
 import { useAsync } from '@/lib/use-async';
 import { isDeletableTaskStage } from '@/contracts/task-deletion';
 import { TaskDeleteButton } from './task-delete-button';
+import { TaskEditButton } from './task-edit-button';
+import { isEmployeeEditableTaskStage } from '@/contracts/task-editing';
 
 export type TaskBoardView = 'workflow' | 'rejected';
 export type TaskDueFilter = 'all' | 'overdue' | 'upcoming';
@@ -70,6 +72,7 @@ export interface WorkflowBoardTask {
   readonly billingLabel?: string;
   readonly clientName?: string;
   readonly canDelete?: boolean;
+  readonly canEdit?: boolean;
   readonly reviewBlockedReason: string | null;
   /** Whether this viewer may log against the task once it is In Progress. */
   readonly canLogWorkWhenInProgress: boolean;
@@ -186,12 +189,14 @@ function TaskActionButtons({
   onRequest,
   onReopenReview,
   onDeleted,
+  onEdited = onDeleted,
 }: {
   task: WorkflowBoardTask;
   actorRole: RoleKey;
   onRequest: (task: WorkflowBoardTask, toStatus: TaskStatus) => void;
   onReopenReview: (task: WorkflowBoardTask) => void;
   onDeleted: () => void;
+  onEdited?: () => void;
 }) {
   const targets = transitionTargets(task, actorRole);
   return (
@@ -226,6 +231,9 @@ function TaskActionButtons({
         >
           Log work
         </LinkButton>
+      )}
+      {actorRole === 'employee' && task.canEdit && task.assignee && isEmployeeEditableTaskStage(task.status, task.reviewState) && (
+        <TaskEditButton task={task} employeeId={task.assignee.id} onEdited={onEdited} />
       )}
       {task.canDelete && isDeletableTaskStage(task.status, task.reviewState) && (
         <TaskDeleteButton task={task} onDeleted={onDeleted} />
@@ -1199,7 +1207,7 @@ export function TaskDetailTransitions({
   const [reopening, setReopening] = React.useState(false);
   return (
     <>
-      <TaskActionButtons task={task} actorRole={actorRole} onRequest={(selected, toStatus) => setRequest({ task: selected, toStatus })} onReopenReview={() => setReopening(true)} onDeleted={onDeleted} />
+      <TaskActionButtons task={task} actorRole={actorRole} onRequest={(selected, toStatus) => setRequest({ task: selected, toStatus })} onReopenReview={() => setReopening(true)} onDeleted={onDeleted} onEdited={onMoved} />
       {request && (
         <TransitionPanel
           key={`${request.task.id}:${request.task.status}:${request.toStatus}`}
