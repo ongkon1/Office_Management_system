@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { businessToday } from '@/lib/business-date';
 import { transitionInputSchema, assignmentInputSchema, taskDeleteInputSchema, taskEditInputSchema } from '@/server/task-work/validation';
 import type { Result } from '@/contracts/results';
 import { isTrustedMutation } from '@/server/security/request';
@@ -13,7 +14,7 @@ const command = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('task.delete'), input: taskDeleteInputSchema }),
     z.object({ operation: z.literal('task.edit'), input: taskEditInputSchema }),
     z.object({ operation: z.literal('draft.convert'), id, expectedVersion: z.number().int().positive(), input: entryInputSchema }),
-    z.object({ operation: z.literal('create'), input: entryInputSchema.extend({ idempotencyKey: key }) }),
+    z.object({ operation: z.enum(['create', 'task.completion-log']), input: entryInputSchema.extend({ idempotencyKey: key }) }),
     z.object({ operation: z.literal('update'), id, input: entryInputSchema.extend({ expectedVersion: z.number().int().positive(), changeReason: z.string().trim().min(1).max(10000) }) }),
     z.object({ operation: z.literal('delete'), id, expectedVersion: z.number().int().positive() }),
     z.object({ operation: z.literal('preview'), input: entryInputSchema, excludeWorkLogId: id.optional() }),
@@ -44,6 +45,8 @@ export async function handleTimeMutation(request: Request, services: () => Servi
             return resultResponse(invalid(issue.path.join('.'), issue.message));
         }
         const c = parsed.data;
+        if (c.operation === 'task.completion-log' && c.input.workDate > businessToday())
+            return resultResponse(invalid('workDate', 'Choose today or an earlier date.'));
         const s = services();
         let result: Result<unknown>;
         switch (c.operation) {
@@ -52,6 +55,7 @@ export async function handleTimeMutation(request: Request, services: () => Servi
             case 'task.delete': result = await s.tasks.remove(c.input); break;
             case 'task.edit': result = await s.tasks.edit(c.input); break;
             case 'draft.convert': result = await s.timesheets.convertDraft(c.id, c.expectedVersion, c.input); break;
+            case 'task.completion-log':
             case 'create':
                 result = await s.timesheets.createWorkLog(c.input);
                 break;

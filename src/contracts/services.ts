@@ -214,7 +214,7 @@ export interface TimesheetService {
     range: DateRange;
   }): Promise<Result<readonly DailySummary[]>>;
 
-  createWorkLog(input: WorkLogInput): Promise<Result<WorkLog>>;
+  createWorkLog(input: WorkLogInput, options?: { readonly forTaskCompletion: boolean }): Promise<Result<WorkLog>>;
   getWorkLog(id: string): Promise<Result<WorkLog>>;
   getWorkLogHistory(id: string): Promise<Result<readonly WorkLogRevision[]>>;
   updateWorkLog(id: string, input: WorkLogUpdateInput): Promise<Result<WorkLog>>;

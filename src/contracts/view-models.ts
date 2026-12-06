@@ -648,4 +648,5 @@ export interface NavItemView {
   readonly iconKey: string;
   readonly badgeCount?: number;
   readonly inMobileBottomNav: boolean;
+  readonly children?: readonly NavItemView[];
 }

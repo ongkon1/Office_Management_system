@@ -10,6 +10,9 @@ import {
   Clock3,
   GripVertical,
   History,
+  LayoutGrid,
+  Columns3,
+  List,
   ListChecks,
   PlayCircle,
   RotateCcw,
@@ -38,7 +41,7 @@ import { Duration } from '@/components/ui/misc';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
 import { businessToday } from '@/lib/business-date';
-import { formatDuration, formatTimestamp, NOT_RECORDED } from '@/lib/format';
+import { formatDate, formatDuration, formatTimestamp, NOT_RECORDED } from '@/lib/format';
 import { TASK_STATUS_LABEL, WORK_LOCATION_LABEL } from '@/lib/status';
 import { timesheetService as mockTimesheetService } from '@/services/runtime/timesheet';
 import { taskReviewService as mockTaskReviewService } from '@/services/runtime/task-review';
@@ -49,6 +52,12 @@ import { TaskEditButton } from './task-edit-button';
 import { isEmployeeEditableTaskStage } from '@/contracts/task-editing';
 
 export type TaskBoardView = 'workflow' | 'rejected';
+type TaskLayout = 'board' | 'grid' | 'list';
+const TASK_LAYOUTS = [
+  { key: 'board', label: 'Board view', icon: Columns3 },
+  { key: 'grid', label: 'Grid view', icon: LayoutGrid },
+  { key: 'list', label: 'List view', icon: List },
+] as const;
 export type TaskDueFilter = 'all' | 'overdue' | 'upcoming';
 
 export interface WorkflowBoardTask {
@@ -79,6 +88,10 @@ export interface WorkflowBoardTask {
 }
 
 const WORKFLOW_STATUSES = ['pending', 'in_progress', 'completed'] as const;
+const STATUS_FILTER_OPTIONS = [
+  { value: 'all', label: 'All statuses' },
+  ...WORKFLOW_STATUSES.map(status => ({ value: status, label: TASK_STATUS_LABEL[status] })),
+];
 
 const BOARD_VIEWS = [
   { key: 'workflow', label: 'Workflow board' },
@@ -250,107 +263,114 @@ function TaskCard({
   onDragStart,
   onDragEnd,
   onDeleted,
+  layout,
 }: {
   task: WorkflowBoardTask;
   actorRole: RoleKey;
   onRequest: (task: WorkflowBoardTask, toStatus: TaskStatus) => void;
   onReopenReview: (task: WorkflowBoardTask) => void;
-  onDragStart: (task: WorkflowBoardTask) => void;
-  onDragEnd: () => void;
+  onDragStart?: (task: WorkflowBoardTask) => void;
+  onDragEnd?: () => void;
   onDeleted: () => void;
+  layout?: 'list';
 }) {
-  const targets = transitionTargets(task, actorRole);
+  const canDrag = Boolean(onDragStart && transitionTargets(task, actorRole).length > 0);
   return (
     <article
-      draggable={targets.length > 0}
-      onDragStart={(event) => {
+      draggable={canDrag}
+      onDragStart={canDrag ? (event) => {
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/plain', task.id);
-        onDragStart(task);
-      }}
+        onDragStart?.(task);
+      } : undefined}
       onDragEnd={onDragEnd}
       className={cn(
         'min-w-0 rounded-lg border border-border bg-surface p-4 shadow-xs',
         'transition-[border-color,box-shadow,opacity] duration-150',
-        targets.length > 0 && 'cursor-grab hover:border-highlight-hover hover:shadow-sm active:cursor-grabbing',
+        canDrag && 'cursor-grab hover:border-highlight-hover hover:shadow-sm active:cursor-grabbing',
+        layout === 'list' && 'wrap-anywhere',
       )}
       data-task-id={task.id}
       data-task-status={task.status}
     >
-      <div className="flex min-w-0 items-start justify-between gap-3">
+      <div className={cn(layout === 'list' && 'grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-6')}>
         <div className="min-w-0">
-          <Link
-            href={task.href}
-            className="inline-flex min-h-6 items-center rounded-xs text-body font-semibold text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          >
-            {task.title}
-          </Link>
-          <p className="mt-1 text-caption text-ink-muted">
-            {task.project.code} · {task.project.name}
-          </p>
-          <p className="mt-0.5 text-caption text-ink-subtle" title={task.division.name}>
-            {task.division.code}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-start gap-2">
-          {task.reviewState === 'rejected' ? (
-            <Badge tone="danger" icon={<TriangleAlert aria-hidden className="size-3.5" />}>
-              Rejected
-            </Badge>
-          ) : (
-            <StatusBadge status={task.status} />
-          )}
-          {targets.length > 0 && (
-            <span title="Drag to another status" aria-hidden className="mt-1 text-ink-subtle">
-              <GripVertical className="size-4" />
-            </span>
-          )}
-        </div>
-      </div>
+          <div className="flex min-w-0 items-start justify-between gap-3">
+            <div className="min-w-0">
+              <Link
+                href={task.href}
+                className="inline-flex min-h-6 items-center rounded-xs text-body font-semibold text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              >
+                {task.title}
+              </Link>
+              <p className="mt-1 text-caption text-ink-muted">
+                {task.project.code} · {task.project.name}
+              </p>
+              <p className="mt-0.5 text-caption text-ink-subtle" title={task.division.name}>
+                {task.division.code}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-start gap-2">
+              {task.reviewState === 'rejected' ? (
+                <Badge tone="danger" icon={<TriangleAlert aria-hidden className="size-3.5" />}>
+                  Rejected
+                </Badge>
+              ) : (
+                <StatusBadge status={task.status} />
+              )}
+              {canDrag && (
+                <span title="Drag to another status" aria-hidden className="mt-1 text-ink-subtle">
+                  <GripVertical className="size-4" />
+                </span>
+              )}
+            </div>
+          </div>
 
-      <div className="mt-3 flex flex-wrap gap-2">
-        {task.billingLabel && <Badge tone="neutral">{task.billingLabel}</Badge>}
-        {task.clientName && <Badge tone="neutral">Client: {task.clientName}</Badge>}
-        {task.isOverdue && (
-          <Badge tone="danger" icon={<TriangleAlert aria-hidden className="size-3.5" />}>
-            Overdue
-          </Badge>
-        )}
-        {task.variance.minutes > 0 && (
-          <Badge tone="warning" icon={<TriangleAlert aria-hidden className="size-3.5" />}>
-            Over estimate {task.variance.label}
-          </Badge>
-        )}
-      </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {task.billingLabel && <Badge tone="neutral">{task.billingLabel}</Badge>}
+            {task.clientName && <Badge tone="neutral">Client: {task.clientName}</Badge>}
+            {task.isOverdue && (
+              <Badge tone="danger" icon={<TriangleAlert aria-hidden className="size-3.5" />}>
+                Overdue
+              </Badge>
+            )}
+            {task.variance.minutes > 0 && (
+              <Badge tone="warning" icon={<TriangleAlert aria-hidden className="size-3.5" />}>
+                Over estimate {task.variance.label}
+              </Badge>
+            )}
+          </div>
+        </div>
 
-      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-caption">
-        <div>
-          <dt className="text-ink-subtle">Estimate</dt>
-          <dd className="mt-0.5 tabular font-semibold text-ink">
-            <Duration value={task.estimated} />
-          </dd>
-        </div>
-        <div>
-          <dt className="text-ink-subtle">Actual</dt>
-          <dd className="mt-0.5 tabular font-semibold text-ink">
-            <Duration value={task.actual} />
-          </dd>
-        </div>
-        <div>
-          <dt className="flex items-center gap-1 text-ink-subtle">
-            <CalendarDays aria-hidden className="size-3.5" /> Due
-          </dt>
-          <dd className={cn('mt-0.5 font-medium', task.isOverdue ? 'text-danger' : 'text-ink')}>
-            {task.dueDateLabel ?? NOT_RECORDED}
-          </dd>
-        </div>
-        <div>
-          <dt className="flex items-center gap-1 text-ink-subtle">
-            <UserRound aria-hidden className="size-3.5" /> Assignee
-          </dt>
-          <dd className="mt-0.5 font-medium text-ink">{task.assignee?.fullName ?? 'Unassigned'}</dd>
-        </div>
-      </dl>
+        <dl className={cn('mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-caption', layout === 'list' && 'mt-0 sm:grid-cols-4 lg:grid-cols-2 2xl:grid-cols-4')}>
+          <div>
+            <dt className="text-ink-subtle">Estimate</dt>
+            <dd className="mt-0.5 tabular font-semibold text-ink">
+              <Duration value={task.estimated} />
+            </dd>
+          </div>
+          <div>
+            <dt className="text-ink-subtle">Actual</dt>
+            <dd className="mt-0.5 tabular font-semibold text-ink">
+              <Duration value={task.actual} />
+            </dd>
+          </div>
+          <div>
+            <dt className="flex items-center gap-1 text-ink-subtle">
+              <CalendarDays aria-hidden className="size-3.5" /> Due
+            </dt>
+            <dd className={cn('mt-0.5 font-medium', task.isOverdue ? 'text-danger' : 'text-ink')}>
+              {task.dueDateLabel ?? NOT_RECORDED}
+            </dd>
+          </div>
+          <div>
+            <dt className="flex items-center gap-1 text-ink-subtle">
+              <UserRound aria-hidden className="size-3.5" /> Assignee
+            </dt>
+            <dd className="mt-0.5 font-medium text-ink">{task.assignee?.fullName ?? 'Unassigned'}</dd>
+          </div>
+        </dl>
+      </div>
 
       <LatestTransitionNote task={task} />
 
@@ -420,17 +440,20 @@ function TransitionPanel({
   const [needsCriticalExplanation, setNeedsCriticalExplanation] = React.useState(false);
   // Set once the work log is saved, so a retried completion never logs twice.
   const [loggedMinutes, setLoggedMinutes] = React.useState<number | null>(null);
-  const [workLogKey] = React.useState(() => `task-completion-log:${task.id}:${crypto.randomUUID()}`);
+  const [workLogKey, setWorkLogKey] = React.useState(() => `task-completion-log:${task.id}:${crypto.randomUUID()}`);
   // The lock that matters is the person logging; otherwise the assignee's. An
   // unassigned task has none to check, and its start is refused by the service anyway.
   const assigneeId = canLogOnCompletion ? viewerEmployeeId : task.assignee?.id ?? '';
   const currentDate = businessToday();
+  const [workDate, setWorkDate] = React.useState(currentDate);
+  const selectedDate = canLogOnCompletion ? workDate : currentDate;
+  const validWorkDate = Boolean(workDate && workDate <= currentDate);
+  const workDateLabel = validWorkDate ? formatDate(workDate) : '';
   const day = useAsync(
-    () => mockTimesheetService.getDay({ employeeId: assigneeId, date: currentDate }),
-    [assigneeId, currentDate],
-    { keepPrevious: true },
+    () => mockTimesheetService.getDay({ employeeId: assigneeId, date: selectedDate || currentDate }),
+    [assigneeId, selectedDate],
   ).state;
-  const todayLocked = day.status === 'success' && day.data.summary.isLocked;
+  const selectedDateLocked = day.status === 'success' && day.data.summary.isLocked;
   const label = actionLabel(task.status, toStatus);
 
   async function submit() {
@@ -450,20 +473,21 @@ function TransitionPanel({
       return;
     }
 
+    if (canLogOnCompletion && loggedMinutes === null && !validWorkDate) return;
     if (canLogOnCompletion && loggedMinutes === null && day.status !== 'success') {
       setFailure({
         status: 'error',
         code: 'DEPENDENCY_FAILED',
         retryable: true,
-        message: 'Today\'s timesheet could not be checked. Try again before completing the task.',
+        message: 'The selected timesheet could not be checked. Try again before completing the task.',
       });
       return;
     }
-    if (canLogOnCompletion && loggedMinutes === null && todayLocked) {
+    if (canLogOnCompletion && loggedMinutes === null && selectedDateLocked) {
       setFailure({
         status: 'conflict',
         code: 'PERIOD_LOCKED',
-        message: 'Today is in a verified period. Request an amendment before recording this work and completing the task.',
+        message: 'The selected work date is in a verified period. Request an amendment before recording this work and completing the task.',
         guidance: 'Ask HR to open the verified-period amendment workflow, then try again.',
       });
       return;
@@ -472,13 +496,13 @@ function TransitionPanel({
       setFailure({
         status: 'validation_failure',
         code: 'VALIDATION_FAILED',
-        message: 'Enter the actual time spent today.',
+        message: 'Enter the actual time spent on the selected date.',
         focusField: 'durationMinutes',
         fieldErrors: [{
           field: 'durationMinutes',
           code: 'REQUIRED',
           message: 'Actual time is required to complete your task.',
-          guidance: 'Enter the hours and minutes worked today, for example 1:30.',
+          guidance: 'Enter the hours and minutes worked, for example 1:30.',
         }],
       });
       return;
@@ -490,11 +514,11 @@ function TransitionPanel({
     if (willLog) {
       const workDescription = `Final work on ${task.title}`;
       const saved = await mockTimesheetService.createWorkLog({
-        employeeId: viewerEmployeeId, workDate: currentDate, divisionId: task.division.id!, projectId: task.project.id!, taskId: task.id,
+        employeeId: viewerEmployeeId, workDate, divisionId: task.division.id!, projectId: task.project.id!, taskId: task.id,
         durationMinutes: logMinutes!, workLocation, workDescription, completedWork: completedWork.trim() || workDescription,
         supportingLink: null, attachmentIds: [], overtimeReason: overtimeReason.trim() || null,
         criticalExplanation: criticalExplanation.trim() || null, source: 'manual', idempotencyKey: workLogKey,
-      });
+      }, { forTaskCompletion: true });
       if (saved.status !== 'success') {
         // Day-level rules surface as fields: offer the one the service asked for.
         if (saved.status === 'validation_failure') {
@@ -525,7 +549,7 @@ function TransitionPanel({
         tone: 'success',
         title: `${label} successful`,
         description: recorded
-          ? `${formatDuration(recorded)} logged on today's timesheet, and ${task.title} is now ${TASK_STATUS_LABEL[toStatus]}.`
+          ? `${formatDuration(recorded)} logged on the ${workDateLabel} timesheet, and ${task.title} is now ${TASK_STATUS_LABEL[toStatus]}.`
           : `${task.title} is now ${TASK_STATUS_LABEL[toStatus]}. No active time was added.`,
       });
       return;
@@ -549,12 +573,12 @@ function TransitionPanel({
       >
         <Alert tone="success" title="Task status updated">
           {loggedMinutes
-            ? `${formatDuration(loggedMinutes)} was saved as a work log for today; the status change itself added no time.`
+            ? `${formatDuration(loggedMinutes)} was saved on the ${workDateLabel} timesheet.`
             : 'This transition created no active time. It is recorded separately in task history.'}
         </Alert>
         {toStatus === 'in_progress' && task.canLogWorkWhenInProgress && (
           <div className="mt-4">
-            {todayLocked ? (
+            {selectedDateLocked ? (
               <Alert tone="warning" title="Today is in a verified period">
                 The task can be In Progress, but today cannot accept a new work log. Request an amendment if work must be recorded.
               </Alert>
@@ -583,7 +607,7 @@ function TransitionPanel({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button variant="primary" onClick={submit} loading={submitting}>{label}</Button>
+          <Button variant="primary" onClick={submit} loading={submitting} disabled={canLogOnCompletion && loggedMinutes === null && !validWorkDate}>{label}</Button>
         </>
       }
     >
@@ -634,29 +658,46 @@ function TransitionPanel({
 
       {toStatus === 'completed' && task.canLogWorkWhenInProgress && (
         <div className="mt-4 rounded-md border border-border p-4">
-          <p className="text-body-sm font-semibold text-ink">Final work for today</p>
+          <p className="text-body-sm font-semibold text-ink">Final work</p>
+          {canLogOnCompletion && (
+            <Field label="Work date" required className="mt-3"
+              helperText="Choose the day you worked. The time goes on that day's timesheet."
+              error={!validWorkDate ? 'Choose today or an earlier date.' : fieldMessage(failure, 'workDate')}>
+              <Input type="date" value={workDate} max={currentDate}
+                disabled={submitting || loggedMinutes !== null}
+                onChange={event => {
+                  setWorkDate(event.target.value);
+                  setFailure(null);
+                  setNeedsOvertimeReason(false);
+                  setNeedsCriticalExplanation(false);
+                  setOvertimeReason('');
+                  setCriticalExplanation('');
+                  setWorkLogKey(`task-completion-log:${task.id}:${crypto.randomUUID()}`);
+                }} />
+            </Field>
+          )}
           {day.status === 'loading' ? (
-            <p role="status" className="mt-1 text-caption text-ink-muted">Checking today&apos;s period…</p>
-          ) : todayLocked ? (
-            <Alert tone="warning" title="Today is locked" className="mt-3">
+            <p role="status" className="mt-1 text-caption text-ink-muted">Checking the selected period…</p>
+          ) : selectedDateLocked ? (
+            <Alert tone="warning" title="Selected work date is locked" className="mt-3">
               Request a verified-period amendment before recording this work and completing the task.
             </Alert>
           ) : day.status === 'failure' ? (
             <Alert tone="warning" title="Work-log availability unavailable" className="mt-3">
-              Try again after today&apos;s timesheet is available. Your task has not been completed.
+              Try again after the selected timesheet is available. Your task has not been completed.
             </Alert>
           ) : canLogOnCompletion ? (
             loggedMinutes !== null ? (
               <p role="status" className="mt-2 text-body-sm text-ink">
-                {formatDuration(loggedMinutes)} is saved on today&apos;s timesheet. Complete the task to finish.
+                {formatDuration(loggedMinutes)} is saved on the {workDateLabel} timesheet. Complete the task to finish.
               </p>
             ) : (
               <div className="mt-3 space-y-3">
                 <p className="text-caption text-ink-muted">
-                  Enter the actual time spent today. It is saved to your timesheet before the task is completed.
+                  Enter the actual time spent on the selected date.
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Time spent today" required helperText="Hours and minutes, for example 1:30." error={fieldMessage(failure, 'durationMinutes')}>
+                  <Field label="Time spent" required helperText="Hours and minutes, for example 1:30." error={fieldMessage(failure, 'durationMinutes')}>
                     <DurationInput value={logMinutes} onValueChange={setLogMinutes} disabled={submitting} />
                   </Field>
                   <Field label="Work location">
@@ -672,12 +713,12 @@ function TransitionPanel({
                   <Input value={completedWork} onChange={(event) => setCompletedWork(event.target.value)} disabled={submitting} />
                 </Field>
                 {needsOvertimeReason && (
-                  <Field label="Overtime reason" required helperText="Today goes above eight hours." error={fieldMessage(failure, 'overtimeReason')}>
+                  <Field label="Overtime reason" required helperText="The selected day goes above eight hours." error={fieldMessage(failure, 'overtimeReason')}>
                     <Input value={overtimeReason} onChange={(event) => setOvertimeReason(event.target.value)} disabled={submitting} />
                   </Field>
                 )}
                 {needsCriticalExplanation && (
-                  <Field label="Critical-time explanation" required helperText="Today goes above twelve hours; your Team Lead and HR are notified." error={fieldMessage(failure, 'criticalExplanation')}>
+                  <Field label="Critical-time explanation" required helperText="The selected day goes above twelve hours; your Team Lead and HR are notified." error={fieldMessage(failure, 'criticalExplanation')}>
                     <Input value={criticalExplanation} onChange={(event) => setCriticalExplanation(event.target.value)} disabled={submitting} />
                   </Field>
                 )}
@@ -832,7 +873,7 @@ export function TaskWorkflowBoard({
   actorRole: RoleKey;
   /** Required for server-authorized review actions. */
   viewerUserId?: string;
-  /** The signed-in employee; completing can log their final work for today. */
+  /** The signed-in employee; completing can log their final work for the selected date. */
   viewerEmployeeId?: string | null;
   /** Optional Team Lead or administrator assignee control, placed in the shared toolbar. */
   scopeFilter?: React.ReactNode;
@@ -841,6 +882,12 @@ export function TaskWorkflowBoard({
   onMoved: () => void;
 }) {
   const [view, setView] = React.useState<TaskBoardView>('workflow');
+  const [layout, setLayout] = React.useState<TaskLayout>('board');
+  const canChangeLayout = actorRole === 'super_admin';
+  const activeLayout = canChangeLayout ? layout : 'board';
+  const canFilterStatus = actorRole === 'super_admin' && view === 'workflow';
+  const [statusFilter, setStatusFilter] = React.useState<TaskStatus | 'all'>('all');
+  const hasStatusFilter = canFilterStatus && statusFilter !== 'all';
   const [search, setSearch] = React.useState('');
   const [dueFilter, setDueFilter] = React.useState<TaskDueFilter>('all');
   const [request, setRequest] = React.useState<TransitionRequest | null>(null);
@@ -849,6 +896,7 @@ export function TaskWorkflowBoard({
   const [announcement, setAnnouncement] = React.useState('');
   const visible = tasks.filter((task) => (
     (view === 'rejected' ? task.reviewState === 'rejected' : task.reviewState !== 'rejected')
+    && (!hasStatusFilter || task.status === statusFilter)
     && matchesDueDate(task, dueFilter)
     && matchesSearch(task, search)
   ));
@@ -858,12 +906,13 @@ export function TaskWorkflowBoard({
       tab.key === 'rejected' ? task.reviewState === 'rejected' : task.reviewState !== 'rejected'
     )).length,
   }));
-  const hasLocalFilters = search.trim().length > 0 || dueFilter !== 'all';
+  const hasLocalFilters = search.trim().length > 0 || dueFilter !== 'all' || hasStatusFilter;
   const hasAnyFilters = hasLocalFilters || scopeFilterActive;
 
   function clearFilters() {
     setSearch('');
     setDueFilter('all');
+    setStatusFilter('all');
     onClearScopeFilter?.();
   }
 
@@ -905,6 +954,14 @@ export function TaskWorkflowBoard({
           className="min-w-56"
         />
         {scopeFilter}
+        {canFilterStatus && (
+          <Select
+            aria-label="Filter tasks by status"
+            value={statusFilter}
+            onChange={event => setStatusFilter(event.target.value as TaskStatus | 'all')}
+            options={STATUS_FILTER_OPTIONS}
+          />
+        )}
         <Select
           aria-label="Filter tasks by due date"
           value={dueFilter}
@@ -915,9 +972,23 @@ export function TaskWorkflowBoard({
         {hasAnyFilters && (
           <Button variant="link" size="sm" onClick={clearFilters}>Clear filters</Button>
         )}
+        {canChangeLayout && (
+          <div role="group" aria-label="Task layout" className="flex flex-wrap gap-1">
+            {TASK_LAYOUTS.map(({ key, label, icon: Icon }) => (
+              <Button key={key} size="sm" className="min-h-11"
+                variant={activeLayout === key ? 'primary' : 'secondary'}
+                aria-pressed={activeLayout === key}
+                iconLeading={<Icon aria-hidden className="size-4" />}
+                onClick={() => setLayout(key)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        )}
       </FilterBar>
 
-      {view === 'workflow' && (
+      {view === 'workflow' && activeLayout === 'board' && (
         <div className="mt-4 flex items-start gap-2 text-caption text-ink-muted">
           <GripVertical aria-hidden className="mt-px size-4 shrink-0" />
           <p>On larger screens, drag a task to another status or use its visible action buttons. Moving a task never records active time.</p>
@@ -931,7 +1002,31 @@ export function TaskWorkflowBoard({
         aria-labelledby={`tab-${view}`}
         tabIndex={0}
       >
-      {view === 'rejected' ? (
+      {activeLayout !== 'board' && visible.length > 0 ? (
+        <section aria-label={activeLayout === 'grid' ? 'Task grid' : 'Task list'} className={cn(
+          'mt-4 grid min-w-0 grid-cols-1',
+          activeLayout === 'grid' ? 'gap-4 sm:grid-cols-2 xl:grid-cols-3' : 'gap-2',
+        )}>
+          {visible.map(task => (
+            <TaskCard
+              key={task.id}
+              task={task}
+              actorRole={actorRole}
+              onRequest={requestMove}
+              onDeleted={onMoved}
+              onReopenReview={setReopenTask}
+              layout={activeLayout === 'list' ? 'list' : undefined}
+            />
+          ))}
+        </section>
+      ) : activeLayout !== 'board' && view === 'workflow' ? (
+        <EmptyState
+          variant={hasAnyFilters ? 'no-results' : 'empty'}
+          title={hasAnyFilters ? 'No workflow tasks match these filters' : 'No workflow tasks'}
+          description={hasAnyFilters ? 'Clear or change the filters to see more work.' : 'Assigned work will appear here.'}
+          className="mt-4"
+        />
+      ) : view === 'rejected' ? (
         visible.length === 0 ? (
           <EmptyState
             variant={hasAnyFilters ? 'no-results' : 'empty'}
@@ -954,8 +1049,6 @@ export function TaskWorkflowBoard({
                   onRequest={requestMove}
                   onDeleted={onMoved}
                   onReopenReview={setReopenTask}
-                  onDragStart={() => undefined}
-                  onDragEnd={() => undefined}
                 />
               ))}
             </div>
@@ -1063,8 +1156,6 @@ export function TaskWorkflowBoard({
                         onRequest={requestMove}
                         onDeleted={onMoved}
                         onReopenReview={setReopenTask}
-                        onDragStart={() => undefined}
-                        onDragEnd={() => undefined}
                       />
                     ))}
                   </div>
@@ -1198,7 +1289,7 @@ export function TaskDetailTransitions({
   task: WorkflowBoardTask;
   actorRole: RoleKey;
   viewerUserId?: string;
-  /** The signed-in employee; completing can log their final work for today. */
+  /** The signed-in employee; completing can log their final work for the selected date. */
   viewerEmployeeId?: string | null;
   onMoved: () => void;
   onDeleted?: () => void;

@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Bell, LogOut, Menu, Search, Settings, User, X } from 'lucide-react';
+import { Bell, ChevronDown, LogOut, Menu, Search, Settings, User, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { AppShellView, NavGroupView, NavItemView } from '@/contracts/view-models';
 import { Avatar } from '@/components/ui/avatar';
@@ -46,13 +46,56 @@ function NavList({
           <ul className="flex flex-col gap-0.5">
             {group.items.map((item) => (
               <li key={item.key}>
-                <NavLink item={item} active={isActive(pathname, item.href)} onNavigate={onNavigate} />
+                {item.children?.length ? (
+                  <NavSubmenu item={item} items={item.children} pathname={pathname} onNavigate={onNavigate} />
+                ) : (
+                  <NavLink item={item} active={isActive(pathname, item.href)} onNavigate={onNavigate} />
+                )}
               </li>
             ))}
           </ul>
         </div>
       ))}
     </nav>
+  );
+}
+
+function NavSubmenu({ item, items, pathname, onNavigate }: {
+  item: NavItemView;
+  items: readonly NavItemView[];
+  pathname: string;
+  onNavigate?: () => void;
+}) {
+  const submenuId = React.useId();
+  const [override, setOverride] = React.useState<{ pathname: string; expanded: boolean } | null>(null);
+  const activeChild = items.reduce<NavItemView | undefined>((active, child) =>
+    isActive(pathname, child.href) && (!active || child.href.length > active.href.length) ? child : active,
+  undefined);
+  const expanded = override?.pathname === pathname ? override.expanded : Boolean(activeChild);
+
+  return (
+    <>
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_2.75rem] items-center">
+        <NavLink item={item} active={isActive(pathname, item.href)} onNavigate={onNavigate} />
+        <button
+          type="button"
+          aria-label={`${item.label} submenu`}
+          aria-controls={submenuId}
+          aria-expanded={expanded}
+          onClick={() => setOverride({ pathname, expanded: !expanded })}
+          className="grid size-11 place-items-center rounded-lg text-ink-muted hover:bg-surface-sunken hover:text-ink focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none"
+        >
+          <ChevronDown aria-hidden className={cn('size-4', expanded && 'rotate-180')} />
+        </button>
+      </div>
+      <ul id={submenuId} hidden={!expanded} className="mt-0.5 space-y-0.5 border-l border-border ml-5 pl-2">
+        {items.map(child => (
+          <li key={child.key}>
+            <NavLink item={child} active={child.key === activeChild?.key} onNavigate={onNavigate} />
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 

@@ -72,6 +72,24 @@ describe('employee task editing', () => {
     });
 });
 
+it('credits earlier work to its own day and records completion at the actual time', async () => {
+    const id = await task('in_progress');
+    const earlierDate = '2026-10-01';
+    const app = new TimeApplication(new MysqlTimeRepository(pool), async () => actor(), now);
+    const beforeEarlier = await app.day(eid(3), earlierDate);
+    const beforeToday = await app.day(eid(3), date);
+    const saved = await app.save({ ...log(id, 30), workDate: earlierDate });
+    expect(saved.status, JSON.stringify(saved)).toBe('success');
+    const completed = await service().transition(move(id, 'in_progress', 'completed'));
+    expect(completed).toMatchObject({ status: 'success', data: { changedAt: now() } });
+    const earlier = await app.day(eid(3), earlierDate);
+    const today = await app.day(eid(3), date);
+    if (beforeEarlier.status !== 'success' || beforeToday.status !== 'success')
+        throw new Error('Expected both timesheets to be available');
+    expect(earlier).toMatchObject({ status: 'success', data: { summary: { activeMinutes: beforeEarlier.data.summary.activeMinutes + 30 } } });
+    expect(today).toMatchObject({ status: 'success', data: { summary: { activeMinutes: beforeToday.data.summary.activeMinutes } } });
+});
+
 describe('task deletion', () => {
     const remove = (taskId: string) => ({ taskId, expectedVersion: 1, idempotencyKey: randomUUID() });
 

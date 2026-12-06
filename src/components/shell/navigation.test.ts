@@ -130,7 +130,7 @@ describe('buildNavigation', () => {
     ]);
 
     const adminHrefs = hrefsFor({ role: 'super_admin', flags: DEMO_FEATURE_FLAGS, permissions: [] });
-    expect(adminHrefs.slice(0, 5)).toEqual(['/dashboard', '/tasks', '/admin/task-categories', '/employees', '/projects']);
+    expect(adminHrefs.slice(0, 2)).toEqual(['/dashboard', '/tasks']);
     expect(hrefsFor({ role: 'management', flags: DEMO_FEATURE_FLAGS, permissions: [] }).slice(0, 2)).toEqual([
       '/dashboard',
       '/admin/task-categories',
@@ -152,6 +152,20 @@ describe('buildNavigation', () => {
       const hrefs = hrefsFor({ role, flags: DEMO_FEATURE_FLAGS, permissions: [] });
       expect(hrefs.includes('/admin/sessions')).toBe(role === 'super_admin');
     }
+  });
+
+  it('groups the Super Administrator employee, category, project, client, and reporting links under Settings', () => {
+    const groups = buildNavigation({
+      role: 'super_admin', flags: DEMO_FEATURE_FLAGS, permissions: [],
+    });
+    const items = groups.flatMap(group => group.items);
+    const settings = items.find(item => item.href === '/settings');
+    const submenu = ['/employees', '/admin/task-categories', '/projects', '/client-directory', '/reports', '/reports/tasks'];
+    expect(settings?.children?.map(item => item.href)).toEqual(submenu);
+    expect(items.map(item => item.href).filter(href => submenu.includes(href))).toEqual([]);
+    expect(selectBottomNavItems(groups).map(item => item.href)).not.toContain('/employees');
+    expect(items.map(item => item.href)).toContain('/finance/reports');
+    expect(hrefsFor({ role: 'hr_manager', flags: DEMO_FEATURE_FLAGS, permissions: [] })).toContain('/reports');
   });
 });
 

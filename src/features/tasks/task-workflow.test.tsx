@@ -48,7 +48,7 @@ function boardTask(
 }
 
 function renderBoard(
-  task: WorkflowBoardTask,
+  task: WorkflowBoardTask | WorkflowBoardTask[],
   onMoved = vi.fn(),
   viewerEmployeeId: string | null = null,
   actorRole: RoleKey = 'employee',
@@ -58,7 +58,7 @@ function renderBoard(
     ...render(
       <ToastProvider>
         <TaskWorkflowBoard
-          tasks={[task]}
+          tasks={Array.isArray(task) ? task : [task]}
           actorRole={actorRole}
           viewerUserId="usr-test"
           viewerEmployeeId={viewerEmployeeId}
@@ -88,6 +88,60 @@ beforeEach(() => {
 });
 
 describe('task workflow board', () => {
+  it('filters all three workflow statuses for Super Admin across layouts', async () => {
+    const tasks = [
+      boardTask({ id: 'pending', title: 'Pending example', status: 'pending' }),
+      boardTask({ id: 'in-progress', title: 'In progress example', status: 'in_progress', canLogWorkWhenInProgress: false }),
+      boardTask({ id: 'completed', title: 'Completed example', status: 'completed' }),
+    ];
+    renderBoard(tasks, vi.fn(), null, 'super_admin');
+    const user = userEvent.setup();
+    const filter = screen.getByRole('combobox', { name: 'Filter tasks by status' });
+    expect(filter).toHaveValue('all');
+    await user.selectOptions(filter, 'pending');
+    expect(screen.getAllByRole('link', { name: 'Pending example' }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('link', { name: 'Completed example' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Grid view' }));
+    const grid = within(screen.getByRole('region', { name: 'Task grid' }));
+    expect(grid.getAllByRole('link').map(link => link.textContent)).toEqual(['Pending example']);
+    await user.selectOptions(filter, 'in_progress');
+    expect(grid.getAllByRole('link').map(link => link.textContent)).toEqual(['In progress example']);
+    await user.selectOptions(filter, 'completed');
+    expect(grid.getAllByRole('link').map(link => link.textContent)).toEqual(['Completed example']);
+    await user.click(screen.getByRole('button', { name: 'List view' }));
+    const list = within(screen.getByRole('region', { name: 'Task list' }));
+    expect(list.getAllByRole('link').map(link => link.textContent)).toEqual(['Completed example']);
+    expect(list.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(filter).toHaveValue('all');
+    expect(list.getAllByRole('link')).toHaveLength(3);
+  });
+
+  it('lets a Super Administrator toggle the card grid while keeping search filters', async () => {
+    const task = boardTask();
+    renderBoard(task, vi.fn(), null, 'super_admin');
+    const user = userEvent.setup();
+    const toggle = screen.getByRole('button', { name: 'Grid view' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await user.type(screen.getByRole('searchbox', { name: 'Search tasks' }), 'model');
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const grid = within(screen.getByRole('region', { name: 'Task grid' }));
+    expect(grid.getByRole('link', { name: task.title })).toBeInTheDocument();
+    expect(grid.getByRole('article')).toHaveAttribute('draggable', 'false');
+    await user.click(screen.getByRole('button', { name: 'Board view' }));
+    expect(screen.queryByRole('region', { name: 'Task grid' })).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toHaveValue('model');
+  });
+
+  it.each(['employee', 'team_lead'] as const)('hides the layout controls for %s', role => {
+    renderBoard(boardTask(), vi.fn(), null, role);
+    expect(screen.queryByRole('button', { name: 'Grid view' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'List view' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Filter tasks by status' })).toBeNull();
+  });
+
   it('edits an assigned Pending task beside Delete and refreshes after saving', async () => {
     const task = boardTask({ status: 'pending', canDelete: true, canEdit: true });
     getById.mockResolvedValue({ status: 'success', data: {
@@ -320,7 +374,7 @@ describe('task workflow board', () => {
     expect(await within(dialog).findByText(/request a verified-period amendment/i)).toBeInTheDocument();
     expect(within(dialog).queryByRole('link', { name: 'Log final work first' })).not.toBeInTheDocument();
     await submitTransition(within(dialog).getByRole('button', { name: 'Complete' }));
-    expect(await within(dialog).findByText(/today is in a verified period/i)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/selected work date is in a verified period/i)).toBeInTheDocument();
     expect(within(dialog).queryByText(/task status updated/i)).not.toBeInTheDocument();
     await settleStoreRefresh();
   });
@@ -360,8 +414,8 @@ describe('completing a task can log its final work', () => {
     project: { id: 'prj-vp2', name: 'Vision Platform v2', code: 'PIA-VP2' },
     division: { id: 'pia', name: 'PowerInAI', code: 'PIA' },
   });
-  const activeToday = async () => {
-    const day = await mockTimesheetService.getDay({ employeeId: 'emp-1001', date: '2026-09-02' });
+  const activeToday = async (date = '2026-09-02') => {
+    const day = await mockTimesheetService.getDay({ employeeId: 'emp-1001', date });
     if (day.status !== 'success') throw new Error('day');
     return day.data.summary.active.minutes;
   };
@@ -371,7 +425,7 @@ describe('completing a task can log its final work', () => {
     await screen.findAllByText('Latest note:');
     await user.click(within(screen.getByLabelText('Task status board')).getByRole('button', { name: 'Complete' }));
     const dialog = await screen.findByRole('dialog', { name: 'Complete task' });
-    return { user, dialog, field: await within(dialog).findByLabelText(/Time spent today/) };
+    return { user, dialog, field: await within(dialog).findByLabelText(/Time spent/) };
   }
 
   it('saves the time as a work log for today, then completes the task', async () => {
@@ -381,7 +435,7 @@ describe('completing a task can log its final work', () => {
     await user.tab();
     await user.type(within(dialog).getByLabelText(/What you finished/), 'Benchmark results written up');
     await submitTransition(within(dialog).getByRole('button', { name: 'Complete' }));
-    await screen.findByText('1:30 was saved as a work log for today; the status change itself added no time.');
+    await screen.findByText('1:30 was saved on the 2 Sep 2026 timesheet.');
     expect(await activeToday()).toBe(before + 90);
     const history = await mockTimesheetService.getTaskHistory('tsk-1');
     if (history.status !== 'success') throw new Error('history');
@@ -389,6 +443,27 @@ describe('completing a task can log its final work', () => {
     expect(history.data.items).toContainEqual(expect.objectContaining({
       kind: 'work_log', workLog: expect.objectContaining({ completedWork: 'Benchmark results written up' }),
     }));
+    await settleStoreRefresh();
+  });
+
+  it('logs on a selected past work date without adding time to today', async () => {
+    const past = '2026-08-30';
+    const beforePast = await activeToday(past);
+    const beforeToday = await activeToday();
+    const { user, dialog } = await openComplete();
+    const date = within(dialog).getByLabelText(/Work date/);
+    expect(date).toHaveValue('2026-09-02');
+    expect(date).toHaveAttribute('max', '2026-09-02');
+    fireEvent.change(date, { target: { value: '2026-09-03' } });
+    expect(within(dialog).getByRole('button', { name: 'Complete' })).toBeDisabled();
+    fireEvent.change(date, { target: { value: past } });
+    const field = await within(dialog).findByLabelText(/Time spent/);
+    await user.type(field, '0:30');
+    await user.tab();
+    await submitTransition(within(dialog).getByRole('button', { name: 'Complete' }));
+    await screen.findByText('0:30 was saved on the 30 Aug 2026 timesheet.');
+    expect(await activeToday(past)).toBe(beforePast + 30);
+    expect(await activeToday()).toBe(beforeToday);
     await settleStoreRefresh();
   });
 
@@ -408,7 +483,7 @@ describe('completing a task can log its final work', () => {
     await user.type(field, '0:45');
     await user.tab();
     await submitTransition(within(dialog).getByRole('button', { name: 'Complete' }));
-    await screen.findByText('0:45 was saved as a work log for today; the status change itself added no time.');
+    await screen.findByText('0:45 was saved on the 2 Sep 2026 timesheet.');
     expect(await activeToday()).toBe(before + 45);
     const history = await mockTimesheetService.getTaskHistory('tsk-1');
     if (history.status !== 'success') throw new Error('history');

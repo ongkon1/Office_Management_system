@@ -25,6 +25,7 @@ export interface NavDefinition {
   readonly permission?: PermissionKey;
   /** One of at most five mobile bottom-navigation destinations. */
   readonly inMobileBottomNav?: boolean;
+  readonly children?: readonly NavDefinition[];
 }
 
 export interface NavGroupDefinition {
@@ -258,12 +259,6 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
         { key: 'dashboard', label: 'Dashboard', href: '/dashboard', iconKey: 'layout-dashboard', inMobileBottomNav: true },
         // Organisation-wide oversight: every task and project, across all divisions.
         { key: 'tasks', label: 'Tasks', href: '/tasks', iconKey: 'check-square' },
-        TASK_CATEGORIES,
-        { key: 'employees', label: 'Employees', href: '/employees', iconKey: 'users', inMobileBottomNav: true },
-        { key: 'projects', label: 'Projects', href: '/projects', iconKey: 'folder-kanban' },
-        CLIENTS,
-        { key: 'reports', label: 'Reports', href: '/reports', iconKey: 'file-chart-column' },
-        TASK_REPORT,
         { key: 'requisitions', label: 'Requisition', href: '/requisitions', iconKey: 'package-open', flag: 'requisitions' },
         { key: 'conveyance', label: 'Conveyance', href: '/conveyance', iconKey: 'car-front', flag: 'conveyance' },
         { key: 'meeting-minutes', label: 'Meeting Minutes', href: '/meeting-minutes', iconKey: 'clipboard-list', flag: 'meetingMinutes' },
@@ -320,7 +315,17 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
         { key: 'holidays', label: 'Holidays', href: '/admin/holidays', iconKey: 'calendar-days' },
         { key: 'roles', label: 'Roles and Permissions', href: '/admin/roles', iconKey: 'shield' },
         { key: 'audit', label: 'Audit Log', href: '/admin/audit', iconKey: 'scroll-text', inMobileBottomNav: true },
-        { key: 'settings', label: 'Settings', href: '/settings', iconKey: 'settings' },
+        {
+          key: 'settings', label: 'Settings', href: '/settings', iconKey: 'settings',
+          children: [
+            { key: 'employees', label: 'Employees', href: '/employees', iconKey: 'users' },
+            TASK_CATEGORIES,
+            { key: 'projects', label: 'Projects', href: '/projects', iconKey: 'folder-kanban' },
+            CLIENTS,
+            { key: 'reports', label: 'Reports', href: '/reports', iconKey: 'file-chart-column' },
+            TASK_REPORT,
+          ],
+        },
         {
           key: 'integrations',
           label: 'Integrations',
@@ -366,6 +371,20 @@ export function buildNavigation({
   badges,
 }: BuildNavigationInput): readonly NavGroupView[] {
   const usedGroupKeys = new Set<string>();
+  function visibleItems(items: readonly NavDefinition[]): readonly NavItemView[] {
+    return items
+      .filter((item) => !item.flag || isFeatureEnabled(flags, item.flag))
+      .filter((item) => role === 'super_admin' || !item.permission || permissions.includes(item.permission))
+      .map((item) => ({
+        key: item.key,
+        label: item.label,
+        href: item.href,
+        iconKey: item.iconKey,
+        badgeCount: badges?.[item.key],
+        inMobileBottomNav: item.inMobileBottomNav ?? false,
+        ...(item.children && { children: visibleItems(item.children) }),
+      }));
+  }
 
   return NAVIGATION[role]
     .map<NavGroupView>((group) => {
@@ -384,17 +403,7 @@ export function buildNavigation({
       return {
       key,
       label: group.label,
-      items: group.items
-        .filter((item) => !item.flag || isFeatureEnabled(flags, item.flag))
-        .filter((item) => role === 'super_admin' || !item.permission || permissions.includes(item.permission))
-        .map<NavItemView>((item) => ({
-          key: item.key,
-          label: item.label,
-          href: item.href,
-          iconKey: item.iconKey,
-          badgeCount: badges?.[item.key],
-          inMobileBottomNav: item.inMobileBottomNav ?? false,
-        })),
+      items: visibleItems(group.items),
       };
     })
     .filter((group) => group.items.length > 0);
