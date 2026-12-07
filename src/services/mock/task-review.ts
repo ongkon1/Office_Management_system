@@ -28,6 +28,7 @@ import type { Task, TaskReviewState } from '@/contracts/domain';
 import type { FieldError } from '@/contracts/results';
 import { success } from '@/contracts/results';
 import { formatDate, formatTimestamp, parseIsoDate } from '@/lib/format';
+import { validateTaskCreation } from '@/lib/task-creation';
 import { toDurationView } from '@/lib/status';
 import { DEMO_TODAY, PROJECTS } from '@/fixtures';
 import { mockStore } from './store';
@@ -173,7 +174,7 @@ function validate(input: EmployeeTaskFormInput, allowedProjectIds: readonly stri
       message: 'Due date is not a date.',
       guidance: 'Use the format YYYY-MM-DD, for example 2026-09-30.',
     });
-  } else if (due && due < DEMO_TODAY) {
+  } else if (due && (due < DEMO_TODAY || due < input.startDate)) {
     errors.push({
       field: 'dueDate',
       code: 'PAST_DUE_DATE',
@@ -206,7 +207,7 @@ function validate(input: EmployeeTaskFormInput, allowedProjectIds: readonly stri
     });
   }
 
-  return errors;
+  return [...errors, ...validateTaskCreation(input).filter(error => error.field !== 'estimatedMinutes')];
 }
 
 let sequence = 500;
@@ -316,7 +317,7 @@ export const mockTaskReviewService: TaskReviewService = {
       supportingMemberIds: [],
       creatorEmployeeId: viewer.employeeId,
       priority: input.priority,
-      startDate: null,
+      startDate: input.startDate,
       dueDate: input.dueDate.trim() || null,
       completedDate: null,
       estimatedMinutes: Number(input.estimatedMinutes.trim()),

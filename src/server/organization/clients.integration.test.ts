@@ -6,6 +6,7 @@ import { BackendEmployeeViews } from '@/server/employee/application';
 import { createOperationsService } from '@/server/operations/composition';
 import { CRM, EMPLOYEE, POWERINAI, USER, data, phase7Database } from '@/server/test/phase7-fixture';
 import { manageClients } from './clients';
+import { manageTaskCategories } from './task-categories';
 import { BackendTaskReviewViews } from './task-review-views';
 
 let env: Awaited<ReturnType<typeof phase7Database>>;
@@ -39,8 +40,9 @@ it('enforces directory roles and unique names, and preserves client links across
   };
   const createdProject = data(await operations.saveProject(admin.userId, projectInput));
   expect(createdProject.client).toBe(renamed.name);
+  const [category] = data(await manageTaskCategories(env.pool, { userId: admin.userId, isAdmin: true }, { action: 'create', name: 'Delivery' }));
   const assignedInput = {
-    title: 'Assigned client task', projectId: CRM, clientId: client.id,
+    title: 'Assigned client task', projectId: CRM, clientId: client.id, categoryId: category.id,
     assigneeEmployeeId: EMPLOYEE(3), supportingMemberIds: [], startDate: businessToday(),
     dueDate: null, priority: 'medium' as const, estimatedMinutes: 90, description: '', checklist: [],
   };
@@ -50,8 +52,8 @@ it('enforces directory roles and unique names, and preserves client links across
   const employeeToken = data(employeeSession).token;
   const review = new BackendTaskReviewViews(env.pool, employeeToken);
   const raiseInput = {
-    title: 'Raised client task', projectId: CRM, clientId: client.id,
-    dueDate: '', priority: 'medium' as const, estimatedMinutes: '90', description: '',
+    title: 'Raised client task', projectId: CRM, clientId: client.id, categoryId: category.id,
+    startDate: businessToday(), dueDate: '', priority: 'medium' as const, estimatedMinutes: '90', description: '',
   };
   const raised = data(await review.create(employee.userId, raiseInput));
   const employeeViews = new BackendEmployeeViews(env.pool, employeeToken);

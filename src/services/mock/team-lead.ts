@@ -16,6 +16,7 @@ import type {
   WorkloadMemberView,
 } from '@/contracts/team-lead';
 import { success } from '@/contracts/results';
+import { validateTaskCreation } from '@/lib/task-creation';
 import type { TeamTimesheetRowView } from '@/contracts/view-models';
 import {
   formatDate,
@@ -756,6 +757,11 @@ export const mockTeamLeadService: TeamLeadService = {
     if (!existing && (!project.isActive || project.status !== 'active' || !project.acceptsTimeEntries)) return {
       status: 'validation_failure', code: 'VALIDATION_FAILED', message: 'New tasks require an active project that accepts work.', focusField: 'projectId',
       fieldErrors: [{ field: 'projectId', code: 'PROJECT_NOT_AVAILABLE', message: 'This project cannot receive a new task.', guidance: 'Choose another project or ask an administrator to activate this one.' }],
+    };
+    const errors = id ? [] : validateTaskCreation(input);
+    if (errors.length) return {
+      status: 'validation_failure', code: 'VALIDATION_FAILED', message: errors[0].message,
+      focusField: errors[0].field, fieldErrors: errors,
     };
     if (!input.title.trim()) return {
       status: 'validation_failure', code: 'VALIDATION_FAILED', message: 'Enter a task title.', focusField: 'title',

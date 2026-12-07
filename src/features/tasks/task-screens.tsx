@@ -94,6 +94,7 @@ export function TaskList({ employeeId }: { employeeId: string }) {
         actions={<RaiseTaskButton onCreated={reload} />}
       />
       <TaskWorkflowBoard
+        showDueDateRange
         tasks={state.data.map(task => employeeBoardTask(task, user?.employeeId, user?.permissions.includes('organization.government.view')))}
         actorRole={user?.primaryRole ?? 'employee'}
         viewerUserId={user?.userId ?? ''}

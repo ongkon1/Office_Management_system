@@ -6,11 +6,12 @@ import type { ClientRef } from '@/contracts/meeting-minutes';
 import { useAsync } from '@/lib/use-async';
 import { clientDirectory } from '@/services/server/clients';
 
-export function TaskClientField({ value, initial, onChange, error }: {
+export function TaskClientField({ value, initial, onChange, error, required }: {
   value?: string | null;
   initial?: ClientRef | null;
   onChange: (id: string | null | undefined) => void;
   error?: string;
+  required?: boolean;
 }) {
   const { state } = useAsync(() => clientDirectory({ action: 'list' }), []);
   const clients = state.status === 'success' ? state.data : [];
@@ -19,14 +20,14 @@ export function TaskClientField({ value, initial, onChange, error }: {
     options.push({ value: initial.id, label: initial.name });
   }
   return (
-    <Field label="Client" error={error} helperText={
+    <Field label="Client" required={required} error={error} helperText={
       state.status === 'loading' ? 'Loading clients…'
         : state.status !== 'success' ? 'Clients are unavailable. Reopen the form to retry.'
         : clients.length === 0 ? 'No active clients have been added.' : undefined
     }>
       <Select2
         name="clientId"
-        emptyLabel="No client"
+        emptyLabel={required ? 'Choose a client' : 'No client'}
         options={options}
         value={(value === undefined ? initial?.id : value) ?? ''}
         onChange={id => onChange(id === initial?.id ? undefined : id || null)}

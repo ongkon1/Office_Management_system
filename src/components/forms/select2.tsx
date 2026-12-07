@@ -45,6 +45,7 @@ export function Select2({ options, value, onChange, disabled, name = 'categoryId
       control.removeAttribute('aria-labelledby');
       if (rendered) control.setAttribute('aria-describedby', [field?.describedBy, selectionId].filter(Boolean).join(' '));
     }
+    control.setAttribute('aria-required', String(Boolean(field?.required)));
     control.setAttribute('aria-invalid', String(Boolean(field?.invalid)));
   });
 
@@ -73,7 +74,7 @@ export function Select2({ options, value, onChange, disabled, name = 'categoryId
   useEffect(() => {
     widget.current?.trigger('change.select2');
     syncAccessibility();
-  }, [value, options, field?.describedBy, field?.invalid]);
+  }, [value, options, field?.describedBy, field?.invalid, field?.required]);
 
   return (
     <div className="task-category-select min-w-0">
@@ -84,12 +85,13 @@ export function Select2({ options, value, onChange, disabled, name = 'categoryId
         aria-describedby={field?.describedBy}
         aria-invalid={field?.invalid || undefined}
         disabled={disabled}
+        required={field?.required}
         value={value}
         onChange={event => onChange(event.target.value)}
         className={cn('h-[var(--control-height)] w-full rounded-md border bg-surface px-3 text-body text-ink',
           field?.invalid ? 'border-danger' : 'border-border-strong')}
       >
-        <option value="">{emptyLabel}</option>
+        <option value="" disabled={field?.required}>{emptyLabel}</option>
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     </div>

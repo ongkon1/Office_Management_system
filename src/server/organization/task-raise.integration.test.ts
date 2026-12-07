@@ -14,13 +14,17 @@ let env: Awaited<ReturnType<typeof phase7Database>>;
 let views: BackendTaskReviewViews;
 let leadViews: BackendTaskReviewViews;
 let adminViews: BackendTaskReviewViews;
+const categoryId = '00000000-0000-4000-8000-000000000001';
+const clientId = '00000000-0000-4000-8000-000000000002';
 const input = (title: string, overrides: Record<string, string> = {}) => ({
-  title, projectId: CRM, priority: 'medium' as const, dueDate: '2027-01-15', estimatedMinutes: '120', description: 'Draft the report', ...overrides,
+  title, projectId: CRM, categoryId, clientId, startDate: '2026-09-02', priority: 'medium' as const, dueDate: '2027-01-15', estimatedMinutes: '120', description: 'Draft the report', ...overrides,
 });
 const count = async (title: string) => Number((await env.rows('SELECT COUNT(*) n FROM tasks WHERE title=?', [title]))[0].n);
 
 beforeAll(async () => {
   env = await phase7Database();
+  await env.pool.execute("INSERT INTO task_categories(id,name) VALUES(?, 'Delivery')", [categoryId]);
+  await env.pool.execute("INSERT INTO clients(id,name) VALUES(?, 'Delivery client')", [clientId]);
   // A plain employee: placed in PowerInAI's Technical department, whose lead
   // (employee 2) must review their tasks. Employee 3 would not do — they lead
   // a department, so their self-tasks need no review at all.

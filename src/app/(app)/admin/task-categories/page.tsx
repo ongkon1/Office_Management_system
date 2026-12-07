@@ -7,7 +7,7 @@ import { Card } from '@/components/feedback/card';
 import { Alert } from '@/components/feedback/alert';
 import { Dialog } from '@/components/feedback/overlay';
 import { Field } from '@/components/forms/field';
-import { Input } from '@/components/forms/inputs';
+import { Input, SearchInput, Select } from '@/components/forms/inputs';
 import { PageContainer, PageHeader } from '@/components/layout/page';
 import type { TaskCategory, TaskCategoryCommand } from '@/contracts/task-categories';
 import { useAsync } from '@/lib/use-async';
@@ -19,6 +19,9 @@ type Editor = { action: 'create' } | { action: 'rename' | 'setActive'; category:
 export default function TaskCategoriesPage() {
   const { user } = useSession();
   const canManageArchive = user?.roles.includes('super_admin') ?? false;
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('all');
+  const [sort, setSort] = useState('asc');
   const [revision, refresh] = useState(0);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [name, setName] = useState('');
@@ -52,6 +55,11 @@ export default function TaskCategoriesPage() {
     }
   }
 
+  const categories = state.status === 'success' ? state.data
+    .filter(category => category.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+    .filter(category => !canManageArchive || status === 'all' || category.isActive === (status === 'active'))
+    .sort((a, b) => (sort === 'asc' ? 1 : -1) * a.name.localeCompare(b.name)) : [];
+
   const changingStatus = editor?.action === 'setActive';
   const actionLabel = changingStatus ? (editor.category.isActive ? 'Archive' : 'Restore')
     : editor?.action === 'rename' ? 'Save changes' : 'Add category';
@@ -64,6 +72,22 @@ export default function TaskCategoriesPage() {
         actions={<Button variant="primary" onClick={() => open({ action: 'create' })}>Add category</Button>}
       />
       <Card className="mt-5">
+        <div className="mb-3 flex flex-wrap items-end gap-3">
+          <Field label="Search categories">
+            <SearchInput value={search} onChange={event => setSearch(event.target.value)}
+              onClear={() => setSearch('')} />
+          </Field>
+          <Field label="Sort by name">
+            <Select value={sort} onChange={event => setSort(event.target.value)}
+              options={[{ value: 'asc', label: 'A–Z' }, { value: 'desc', label: 'Z–A' }]} />
+          </Field>
+          {canManageArchive && (
+            <Field label="Status">
+              <Select value={status} onChange={event => setStatus(event.target.value)}
+                options={[{ value: 'all', label: 'All statuses' }, { value: 'active', label: 'Active' }, { value: 'archived', label: 'Archived' }]} />
+            </Field>
+          )}
+        </div>
         {state.status === 'loading' && <p role="status">Loading categories…</p>}
         {state.status !== 'loading' && state.status !== 'success' && (
           <Alert tone="danger" title="Categories unavailable">
@@ -71,9 +95,9 @@ export default function TaskCategoriesPage() {
           </Alert>
         )}
         {state.status === 'success' && (
-          state.data.length === 0 ? <p className="text-ink-muted">No categories yet.</p> :
+          categories.length === 0 ? <p className="text-ink-muted">{state.data.length ? 'No categories match these filters.' : 'No categories yet.'}</p> :
             <ul className="divide-y divide-border">
-              {state.data.map(category => (
+              {categories.map(category => (
                 <li key={category.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="min-w-0 break-words font-medium">
                     {category.name} {!category.isActive && <Badge tone="neutral">Archived</Badge>}

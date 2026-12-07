@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import * as React from 'react';
 import { TaskSourceMinute } from '@/features/meeting-minutes/task-source-minute';
@@ -33,6 +33,7 @@ import { Field, FormErrorSummary } from '@/components/forms/field';
 import { Checkbox, Input, NumberInput, Select, Textarea } from '@/components/forms/inputs';
 import { Select2 } from '@/components/forms/select2';
 import { clientDirectory } from '@/services/server/clients';
+import { validateTaskCreation } from '@/lib/task-creation';
 import { TaskCategoryField } from '@/features/tasks/task-category-field';
 import { TaskClientField } from '@/features/tasks/task-client-field';
 import { TaskBillingField } from '@/features/tasks/task-billing-field';
@@ -476,6 +477,7 @@ function TaskForm({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const local = [
+      ...(!initial ? validateTaskCreation(form) : []),
       !form.title.trim() ? { field: 'title', message: 'Enter a task title.' } : null,
       !form.projectId ? { field: 'projectId', message: 'Choose a project.' } : null,
       !assigneeEmployeeId ? { field: 'assigneeEmployeeId', message: 'Choose an assignee.' } : null,
@@ -530,8 +532,8 @@ function TaskForm({
             onChange={(event) => changeProject(event.target.value)}
           />
         </Field>
-        {!initial && <TaskCategoryField value={form.categoryId} onChange={id => set('categoryId', id)} error={fieldError('categoryId')} />}
-        <TaskClientField value={form.clientId} initial={initial?.client} onChange={id => set('clientId', id)} error={fieldError('clientId')} />
+        {!initial && <TaskCategoryField required value={form.categoryId} onChange={id => set('categoryId', id)} error={fieldError('categoryId')} />}
+        <TaskClientField required={!initial} value={form.clientId} initial={initial?.client} onChange={id => set('clientId', id)} error={fieldError('clientId')} />
         <TaskBillingField value={billingType} onChange={setBillingType} error={fieldError('billingType')} />
         <Field
           label="Assignee"
@@ -548,10 +550,10 @@ function TaskForm({
             placeholder={project ? 'Choose an assignee' : 'Choose a project first'}
           />
         </Field>
-        <Field label="Start date" error={fieldError('startDate')}><Input type="date" value={form.startDate ?? ''} onChange={(event) => set('startDate', event.target.value || null)} /></Field>
+        <Field label="Start date" required={!initial} error={fieldError('startDate')}><Input type="date" value={form.startDate ?? ''} onChange={(event) => set('startDate', event.target.value || null)} /></Field>
         <Field label="Due date" error={fieldError('dueDate')}><Input type="date" value={form.dueDate ?? ''} onChange={(event) => set('dueDate', event.target.value || null)} /></Field>
         <Field label="Priority"><Select value={form.priority} onChange={(event) => set('priority', event.target.value as Priority)} options={PRIORITIES.map((value) => ({ value, label: value }))} /></Field>
-        <Field label="Estimate in minutes" error={fieldError('estimatedMinutes')}><NumberInput min={0} value={form.estimatedMinutes} onChange={(event) => set('estimatedMinutes', Math.trunc(Number(event.target.value)))} /></Field>
+        <Field label="Estimate in minutes" required={!initial} error={fieldError('estimatedMinutes')}><NumberInput min={initial ? 0 : 1} value={form.estimatedMinutes || (initial ? 0 : '')} onChange={(event) => set('estimatedMinutes', Number(event.target.value))} /></Field>
       </div>
       <fieldset className="rounded-md border border-border p-3" disabled={isSelfAssigned}>
         <legend className="px-1 text-label text-ink">Supporting members</legend>

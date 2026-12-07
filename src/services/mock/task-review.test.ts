@@ -28,6 +28,7 @@ const FORM: EmployeeTaskFormInput = {
   priority: 'medium',
   dueDate: '2026-09-30',
   estimatedMinutes: '360',
+  categoryId: 'cat-design', clientId: 'client-acme', startDate: '2026-09-02',
   description: 'The current tests do not cover the malformed-row path.',
 };
 
@@ -381,6 +382,7 @@ describe('validation carries field, message and guidance', () => {
     const result = await mockTaskReviewService.create(EMPLOYEE, {
       title: '',
       projectId: '',
+      startDate: '',
       priority: 'medium',
       dueDate: '',
       estimatedMinutes: '',
@@ -389,8 +391,11 @@ describe('validation carries field, message and guidance', () => {
     if (result.status !== 'validation_failure') throw new Error('expected validation failure');
 
     expect(result.fieldErrors.map((error) => error.field).sort()).toEqual([
+      'categoryId',
+      'clientId',
       'estimatedMinutes',
       'projectId',
+      'startDate',
       'title',
     ]);
     for (const error of result.fieldErrors) {

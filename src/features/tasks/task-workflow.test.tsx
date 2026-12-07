@@ -52,6 +52,7 @@ function renderBoard(
   onMoved = vi.fn(),
   viewerEmployeeId: string | null = null,
   actorRole: RoleKey = 'employee',
+  showDueDateRange = false,
 ) {
   return {
     onMoved,
@@ -62,6 +63,7 @@ function renderBoard(
           actorRole={actorRole}
           viewerUserId="usr-test"
           viewerEmployeeId={viewerEmployeeId}
+          showDueDateRange={showDueDateRange}
           onMoved={onMoved}
         />
       </ToastProvider>,
@@ -88,6 +90,29 @@ beforeEach(() => {
 });
 
 describe('task workflow board', () => {
+  it('applies and clears an inclusive due date range in My Tasks', async () => {
+    renderBoard([
+      boardTask({ id: 'first-day', title: 'First boundary', dueDate: '2026-09-02' }),
+      boardTask({ id: 'last-day', title: 'Last boundary', dueDate: '2026-09-10' }),
+      boardTask({ id: 'outside', title: 'Outside range', dueDate: '2026-09-11' }),
+      boardTask({ id: 'no-date', title: 'No due date', dueDate: null }),
+    ], vi.fn(), null, 'employee', true);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Due date range/ }));
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-09-02' } });
+    expect(screen.getByRole('button', { name: 'Apply dates' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-09-10' } });
+    await user.click(screen.getByRole('button', { name: 'Apply dates' }));
+    const board = within(screen.getByLabelText('Task status board'));
+    expect(board.getByRole('link', { name: 'First boundary' })).toBeInTheDocument();
+    expect(board.getByRole('link', { name: 'Last boundary' })).toBeInTheDocument();
+    expect(board.queryByRole('link', { name: 'Outside range' })).toBeNull();
+    expect(board.queryByRole('link', { name: 'No due date' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(board.getByRole('link', { name: 'Outside range' })).toBeInTheDocument();
+    expect(board.getByRole('link', { name: 'No due date' })).toBeInTheDocument();
+  });
+
   it('filters all three workflow statuses for Super Admin across layouts', async () => {
     const tasks = [
       boardTask({ id: 'pending', title: 'Pending example', status: 'pending' }),

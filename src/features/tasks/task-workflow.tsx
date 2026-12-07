@@ -31,7 +31,8 @@ import type { DurationView } from '@/contracts/view-models';
 import { Alert, Callout, EmptyState } from '@/components/feedback/alert';
 import { Dialog } from '@/components/feedback/overlay';
 import { Tabs } from '@/components/feedback/disclosure';
-import { FilterBar } from '@/components/data/filters';
+import { DateRangeFilter, FilterBar } from '@/components/data/filters';
+import type { DateRange } from '@/contracts/query';
 import { useToast } from '@/components/feedback/toast';
 import { Field } from '@/components/forms/field';
 import { DurationInput, Input, SearchInput, Select, Textarea } from '@/components/forms/inputs';
@@ -40,8 +41,8 @@ import { Button, LinkButton } from '@/components/ui/button';
 import { Duration } from '@/components/ui/misc';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
-import { businessToday } from '@/lib/business-date';
-import { formatDate, formatDuration, formatTimestamp, NOT_RECORDED } from '@/lib/format';
+import { businessToday, calendarMonthRange } from '@/lib/business-date';
+import { formatDate, formatDateRange, formatDuration, formatTimestamp, NOT_RECORDED } from '@/lib/format';
 import { TASK_STATUS_LABEL, WORK_LOCATION_LABEL } from '@/lib/status';
 import { timesheetService as mockTimesheetService } from '@/services/runtime/timesheet';
 import { taskReviewService as mockTaskReviewService } from '@/services/runtime/task-review';
@@ -87,6 +88,7 @@ export interface WorkflowBoardTask {
   readonly canLogWorkWhenInProgress: boolean;
 }
 
+const EMPTY_DUE_RANGE: DateRange = { from: '', to: '' };
 const WORKFLOW_STATUSES = ['pending', 'in_progress', 'completed'] as const;
 const STATUS_FILTER_OPTIONS = [
   { value: 'all', label: 'All statuses' },
@@ -866,6 +868,7 @@ export function TaskWorkflowBoard({
   viewerEmployeeId = null,
   scopeFilter,
   scopeFilterActive = false,
+  showDueDateRange = false,
   onClearScopeFilter,
   onMoved,
 }: {
@@ -878,6 +881,7 @@ export function TaskWorkflowBoard({
   /** Optional Team Lead or administrator assignee control, placed in the shared toolbar. */
   scopeFilter?: React.ReactNode;
   scopeFilterActive?: boolean;
+  showDueDateRange?: boolean;
   onClearScopeFilter?: () => void;
   onMoved: () => void;
 }) {
@@ -890,6 +894,10 @@ export function TaskWorkflowBoard({
   const hasStatusFilter = canFilterStatus && statusFilter !== 'all';
   const [search, setSearch] = React.useState('');
   const [dueFilter, setDueFilter] = React.useState<TaskDueFilter>('all');
+  const [dueRange, setDueRange] = React.useState<DateRange | null>(null);
+  const [draftDueRange, setDraftDueRange] = React.useState(EMPTY_DUE_RANGE);
+  const activeDueRange = showDueDateRange ? dueRange : null;
+  const readyToApply = Boolean(draftDueRange.from && draftDueRange.to && draftDueRange.from <= draftDueRange.to);
   const [request, setRequest] = React.useState<TransitionRequest | null>(null);
   const [reopenTask, setReopenTask] = React.useState<WorkflowBoardTask | null>(null);
   const [draggedTaskId, setDraggedTaskId] = React.useState<string | null>(null);
@@ -898,6 +906,7 @@ export function TaskWorkflowBoard({
     (view === 'rejected' ? task.reviewState === 'rejected' : task.reviewState !== 'rejected')
     && (!hasStatusFilter || task.status === statusFilter)
     && matchesDueDate(task, dueFilter)
+    && (!activeDueRange || (task.dueDate !== null && task.dueDate >= activeDueRange.from && task.dueDate <= activeDueRange.to))
     && matchesSearch(task, search)
   ));
   const viewItems = BOARD_VIEWS.map((tab) => ({
@@ -906,12 +915,18 @@ export function TaskWorkflowBoard({
       tab.key === 'rejected' ? task.reviewState === 'rejected' : task.reviewState !== 'rejected'
     )).length,
   }));
-  const hasLocalFilters = search.trim().length > 0 || dueFilter !== 'all' || hasStatusFilter;
+  const hasLocalFilters = search.trim().length > 0 || dueFilter !== 'all' || hasStatusFilter || activeDueRange !== null;
   const hasAnyFilters = hasLocalFilters || scopeFilterActive;
+
+  function clearDueDateRange() {
+    setDueRange(null);
+    setDraftDueRange(EMPTY_DUE_RANGE);
+  }
 
   function clearFilters() {
     setSearch('');
     setDueFilter('all');
+    clearDueDateRange();
     setStatusFilter('all');
     onClearScopeFilter?.();
   }
@@ -943,6 +958,12 @@ export function TaskWorkflowBoard({
 
       <FilterBar
         className="mt-4"
+        applied={activeDueRange ? [{
+          key: 'due-range',
+          label: 'Due date range',
+          value: formatDateRange(activeDueRange.from, activeDueRange.to),
+          onRemove: clearDueDateRange,
+        }] : []}
         resultSummary={`${visible.length} ${visible.length === 1 ? 'task' : 'tasks'} in this view`}
       >
         <SearchInput
@@ -969,6 +990,24 @@ export function TaskWorkflowBoard({
           options={DUE_FILTER_OPTIONS}
           className="min-w-44"
         />
+        {showDueDateRange && (
+          <>
+            <DateRangeFilter label="Due date range" emptyLabel="Any date" value={draftDueRange}
+              onChange={setDraftDueRange} presets={['today', 'this_month']}
+              resolvePreset={preset => {
+                const today = businessToday();
+                return preset === 'this_month'
+                  ? { ...calendarMonthRange(today), preset }
+                  : { from: today, to: today, preset: 'today' };
+              }}
+            />
+            {(draftDueRange.from !== (activeDueRange?.from ?? '') || draftDueRange.to !== (activeDueRange?.to ?? '')) && (
+              <Button variant="secondary" size="sm" disabled={!readyToApply} onClick={() => setDueRange(draftDueRange)}>
+                Apply dates
+              </Button>
+            )}
+          </>
+        )}
         {hasAnyFilters && (
           <Button variant="link" size="sm" onClick={clearFilters}>Clear filters</Button>
         )}

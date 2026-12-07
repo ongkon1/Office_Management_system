@@ -19,6 +19,8 @@ describe('Team Lead self-created task persistence', () => {
     await database.connection.query(
       readFileSync(join(process.cwd(), 'scripts', 'seed-development.sql'), 'utf8'),
     );
+    await database.connection.execute("INSERT INTO task_categories(id,name) VALUES(?, 'Delivery')", ['00000000-0000-4000-8000-000000000001']);
+    await database.connection.execute("INSERT INTO clients(id,name) VALUES(?, 'Delivery client')", ['00000000-0000-4000-8000-000000000002']);
     const effects = { audit: vi.fn().mockResolvedValue(undefined), notify: vi.fn().mockResolvedValue(undefined) };
     const service = new TaskReviewApplicationService(
       new MysqlTaskReviewRepository(database.connection as unknown as Pool, () => '2026-09-02'),
@@ -30,6 +32,7 @@ describe('Team Lead self-created task persistence', () => {
       projectId: '80000000-0000-4000-8000-000000000001',
       title: 'Prepare technical review',
       priority: 'high',
+      categoryId: '00000000-0000-4000-8000-000000000001', clientId: '00000000-0000-4000-8000-000000000002', startDate: '2026-09-02',
       dueDate: '2026-09-30',
       estimatedMinutes: '150',
       description: 'Review the technical delivery.',
@@ -56,7 +59,7 @@ describe('Team Lead self-created task persistence', () => {
     expect(effects.notify).not.toHaveBeenCalled();
     expect(effects.audit).toHaveBeenCalledWith(expect.objectContaining({
       action: 'task.self_created',
-      after: { reviewState: 'not_required' },
+      after: expect.objectContaining({ reviewState: 'not_required' }),
     }));
   });
 });

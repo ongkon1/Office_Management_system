@@ -82,6 +82,7 @@ import { publishWebhookEvent } from "@/server/integrations/webhooks";
 import type { createHrServices } from "@/server/hr/composition";
 import type { createTimeServices } from "@/server/time/composition";
 import { businessToday } from "@/lib/business-date";
+import { validateTaskCreation } from "@/lib/task-creation";
 import { NotificationService } from "@/server/notifications/service";
 
 type Row = RowDataPacket & Record<string, unknown>;
@@ -1582,6 +1583,9 @@ export class OperationsService {
       return denied("Only the project manager, a Team Lead in its division, HR or a Super Administrator can add or change its tasks.");
     if (input.billingType !== undefined && !isTaskBillingType(input.billingType))
       return invalid("billingType", "Choose Billable or Non-billable.", "Select a billing type.");
+    const [creationError] = id ? [] : validateTaskCreation(input);
+    if (creationError)
+      return invalid(creationError.field, creationError.message, creationError.guidance);
     const title = input.title.trim();
     if (!title || title.length > 240)
       return invalid("title", "Enter a task title of up to 240 characters.", "Name the outcome the task delivers.");

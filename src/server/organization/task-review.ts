@@ -1,6 +1,7 @@
 import type { TaskReviewState } from '@/contracts/domain';
 import type { Result } from '@/contracts/results';
 import { businessToday } from '@/lib/business-date';
+import { validateTaskCreation } from '@/lib/task-creation';
 import { isTaskBillingType, type TaskBillingType } from '@/contracts/task-billing';
 
 export interface RaisedTask {
@@ -33,6 +34,7 @@ export interface TaskReviewRepository {
     projectId: string;
     title: string;
     priority: string;
+    startDate: string;
     dueDate: string;
     estimatedMinutes: number;
     description: string;
@@ -96,6 +98,7 @@ export class TaskReviewApplicationService {
       projectId: string;
       title: string;
       priority: string;
+      startDate: string;
       dueDate: string;
       estimatedMinutes: string;
       description: string;
@@ -118,8 +121,8 @@ export class TaskReviewApplicationService {
       return validation('priority', 'INVALID_PRIORITY', 'Choose a valid priority.', 'Select Low, Medium, High, or Urgent.');
     }
     // The due date is optional (the form says so); when given, it is today or later.
-    if (input.dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) || input.dueDate < this.currentDate())) {
-      return validation('dueDate', 'INVALID_DUE_DATE', 'Choose today or a later due date.', 'Use the date picker to choose a valid business date.');
+    if (input.dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) || input.dueDate < this.currentDate() || input.dueDate < input.startDate)) {
+      return validation('dueDate', 'INVALID_DUE_DATE', 'Choose a due date on or after today and the start date.', 'Use the date picker to choose a valid business date.');
     }
     const description = input.description.trim();
     if (description.length > 5000) {
@@ -144,18 +147,9 @@ export class TaskReviewApplicationService {
       );
     }
 
-    const minutes = Number(input.estimatedMinutes);
-    if (!/^\d+$/.test(input.estimatedMinutes.trim()) || !Number.isSafeInteger(minutes) || minutes <= 0) {
-      return validation(
-        'estimatedMinutes',
-        'INVALID_DURATION',
-        'Estimate must be a positive whole number of minutes.',
-        'Enter digits only, for example 90.',
-      );
-    }
-    if (minutes > 10_000_000) {
-      return validation('estimatedMinutes', 'DURATION_TOO_LARGE', 'The estimate is too large.', 'Enter an estimate below 10,000,000 minutes.');
-    }
+    const [requiredField] = validateTaskCreation(input);
+    if (requiredField)
+      return validation(requiredField.field, requiredField.code, requiredField.message, requiredField.guidance);
 
     if (input.categoryId != null && (
       typeof input.categoryId !== 'string' || input.categoryId.length !== 36 ||
@@ -180,8 +174,9 @@ export class TaskReviewApplicationService {
       projectId: input.projectId,
       title,
       priority: input.priority,
+      startDate: input.startDate,
       dueDate: input.dueDate,
-      estimatedMinutes: minutes,
+      estimatedMinutes: Number(input.estimatedMinutes),
       description,
       requiresReview,
     });
@@ -191,7 +186,7 @@ export class TaskReviewApplicationService {
       actorUserId: userId,
       taskId: id,
       before: null,
-      after: { reviewState, ...(input.categoryId ? { categoryId: input.categoryId } : {}), ...(input.billingType ? { billingType: input.billingType } : {}), ...(input.clientId ? { clientId: input.clientId } : {}) },
+      after: { reviewState, startDate: input.startDate, ...(input.categoryId ? { categoryId: input.categoryId } : {}), ...(input.billingType ? { billingType: input.billingType } : {}), ...(input.clientId ? { clientId: input.clientId } : {}) },
       reason: null,
     });
     if (requiresReview && employee.leadEmployeeId) {

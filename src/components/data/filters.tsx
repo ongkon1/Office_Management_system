@@ -174,6 +174,7 @@ export interface DateRangeFilterProps {
   /** Resolves a preset to concrete dates; supplied by the calling feature. */
   resolvePreset: (preset: DateRangePreset) => DateRange;
   presets?: readonly DateRangePreset[];
+  emptyLabel?: string;
   label?: string;
   className?: string;
 }
@@ -183,12 +184,13 @@ export function DateRangeFilter({
   onChange,
   resolvePreset,
   presets,
+  emptyLabel,
   label = 'Period',
   className,
 }: DateRangeFilterProps) {
   const summary =
     PRESETS.find((preset) => preset.key === value.preset)?.label ??
-    formatDateRange(value.from, value.to);
+    ((!value.from || !value.to) && emptyLabel ? emptyLabel : formatDateRange(value.from, value.to));
 
   return (
     <Popover

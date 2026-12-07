@@ -24,6 +24,7 @@ const GOVERNMENT = '10000000-0000-4000-8000-000000000003';
 const CRM = '80000000-0000-4000-8000-000000000001';
 const GOV_PORTAL = '80000000-0000-4000-8000-000000000002';
 
+const taskDefaults = { categoryId: '00000000-0000-4000-8000-000000000001', clientId: '00000000-0000-4000-8000-000000000002' };
 let db: Awaited<ReturnType<typeof createIsolatedDatabase>>;
 let pool: Pool;
 const services: Record<string, ReturnType<typeof createOperationsService>> = {};
@@ -46,6 +47,8 @@ beforeAll(async () => {
   const url = new URL(process.env.DATABASE_ADMIN_URL ?? 'mysql://root@127.0.0.1:3306/mysql');
   url.pathname = `/${db.name}`;
   pool = mysql.createPool({ uri: url.toString(), timezone: 'Z', connectionLimit: 8 });
+  await pool.execute("INSERT INTO task_categories(id,name) VALUES(?, 'Delivery')", [taskDefaults.categoryId]);
+  await pool.execute("INSERT INTO clients(id,name) VALUES(?, 'Delivery client')", [taskDefaults.clientId]);
   const auth = new AuthenticationService(new MysqlAuthenticationStore(pool));
   for (const userId of [ADMIN, LEAD, DEPARTMENT_LEAD_ONLY, HR, MANAGEMENT, UNPLACED]) {
     const session = await auth.issueSession(userId, 'project-test', null);
@@ -144,7 +147,7 @@ describe('creating and managing a project', () => {
   it('adds tasks to the project for people placed in its division', async () => {
     await as(LEAD).saveProject(LEAD, input({ name: 'Client Portal v2', memberIds: [EMPLOYEE(2)], status: 'active' }), created.id);
     const task = data(await as(LEAD).saveTask(LEAD, {
-      title: 'Build login', projectId: created.id, assigneeEmployeeId: EMPLOYEE(3), supportingMemberIds: [EMPLOYEE(2)],
+      ...taskDefaults, title: 'Build login', projectId: created.id, assigneeEmployeeId: EMPLOYEE(3), supportingMemberIds: [EMPLOYEE(2)],
       startDate: '2026-09-02', dueDate: '2026-09-30', priority: 'medium', estimatedMinutes: 600, description: '', checklist: ['Design', 'Build'],
     }));
     expect(task).toMatchObject({ projectId: created.id, startDate: '2026-09-02', dueDate: '2026-09-30' });
@@ -165,8 +168,8 @@ describe('creating and managing a project', () => {
     expect(Number(effects[0].notification_count)).toBe(1);
     expect(data(await as(LEAD).listTasks(LEAD)).map((item) => item.id)).toContain(task.id);
     expect(await as(LEAD).saveTask(LEAD, {
-      title: 'Nobody', projectId: created.id, assigneeEmployeeId: EMPLOYEE(7), supportingMemberIds: [],
-      startDate: null, dueDate: null, priority: 'low', estimatedMinutes: 0, description: '', checklist: [],
+      ...taskDefaults, title: 'Nobody', projectId: created.id, assigneeEmployeeId: EMPLOYEE(7), supportingMemberIds: [],
+      startDate: '2026-09-02', dueDate: null, priority: 'low', estimatedMinutes: 60, description: '', checklist: [],
     })).toMatchObject({ status: 'validation_failure', focusField: 'assigneeEmployeeId' });
     // The assignee now sees the project through their task.
     expect(data(await as(DEPARTMENT_LEAD_ONLY).listProjects(DEPARTMENT_LEAD_ONLY)).map((project) => project.id)).toContain(created.id);
@@ -174,10 +177,13 @@ describe('creating and managing a project', () => {
 
   it('rejects incomplete task data and new work on a closed project', async () => {
     const base = {
-      title: 'Validate task', projectId: created.id, assigneeEmployeeId: EMPLOYEE(3), supportingMemberIds: [],
+      ...taskDefaults, title: 'Validate task', projectId: created.id, assigneeEmployeeId: EMPLOYEE(3), supportingMemberIds: [],
       startDate: '2026-09-02', dueDate: '2026-09-30', priority: 'medium' as const, estimatedMinutes: 60,
       description: '', checklist: [] as string[],
     };
+    for (const [field, missing] of [['categoryId', null], ['clientId', null], ['startDate', null], ['estimatedMinutes', 0]] as const) {
+      expect(await as(LEAD).saveTask(LEAD, { ...base, [field]: missing })).toMatchObject({ status: 'validation_failure', focusField: field });
+    }
     expect(await as(LEAD).saveTask(LEAD, { ...base, dueDate: '2026-09-01' })).toMatchObject({ status: 'validation_failure', focusField: 'dueDate' });
     expect(await as(LEAD).saveTask(LEAD, { ...base, checklist: ['Same', 'same'] })).toMatchObject({ status: 'validation_failure', focusField: 'checklist' });
     await pool.execute("UPDATE projects SET status='closed',accepts_time_entries=FALSE WHERE id=?", [created.id]);

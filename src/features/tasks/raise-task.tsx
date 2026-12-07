@@ -4,6 +4,7 @@ import * as React from 'react';
 import { Plus } from 'lucide-react';
 import type { EmployeeTaskFormInput } from '@/contracts/task-review';
 import type { Priority } from '@/contracts/domain';
+import { businessToday } from '@/lib/business-date';
 import { taskReviewService as mockTaskReviewService } from '@/services/runtime/task-review';
 import { useAsync } from '@/lib/use-async';
 import { useSession } from '@/features/access/session-provider';
@@ -23,6 +24,7 @@ const EMPTY: EmployeeTaskFormInput = {
   title: '',
   projectId: '',
   priority: 'medium',
+  startDate: '',
   dueDate: '',
   estimatedMinutes: '',
   description: '',
@@ -136,6 +138,7 @@ export function RaiseTaskButton({ onCreated }: { onCreated: () => void }) {
         variant="primary"
         onClick={() => {
           requestKeyRef.current = crypto.randomUUID();
+          setForm(current => ({ ...current, startDate: current.startDate || businessToday() }));
           setOpen(true);
         }}
         iconLeading={<Plus aria-hidden className="size-4" />}
@@ -186,8 +189,8 @@ export function RaiseTaskButton({ onCreated }: { onCreated: () => void }) {
           </Field>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <TaskCategoryField value={form.categoryId} onChange={id => set('categoryId', id)} error={errorFor('categoryId')} />
-            <TaskClientField value={form.clientId} onChange={id => set('clientId', id)} error={errorFor('clientId')} />
+            <TaskCategoryField required value={form.categoryId} onChange={id => set('categoryId', id)} error={errorFor('categoryId')} />
+            <TaskClientField required value={form.clientId} onChange={id => set('clientId', id)} error={errorFor('clientId')} />
             <TaskBillingField value={form.billingType} onChange={value => set('billingType', value)} error={errorFor('billingType')} />
             <Field label="Project" required error={errorFor('projectId')}>
               <Select
@@ -211,15 +214,19 @@ export function RaiseTaskButton({ onCreated }: { onCreated: () => void }) {
               />
             </Field>
 
+            <Field label="Start date" required error={errorFor('startDate')}>
+              <Input type="date" name="startDate" value={form.startDate}
+                onChange={event => set('startDate', event.target.value)} />
+            </Field>
             <Field
               label="Due date"
-              helperText="Optional. Today or later."
+              helperText="Optional. On or after today and the start date."
               error={errorFor('dueDate')}
             >
               <Input
                 type="date"
                 name="dueDate"
-                min={options.maxDueDateHint}
+                min={form.startDate > options.maxDueDateHint ? form.startDate : options.maxDueDateHint}
                 value={form.dueDate}
                 onChange={(event) => set('dueDate', event.target.value)}
               />

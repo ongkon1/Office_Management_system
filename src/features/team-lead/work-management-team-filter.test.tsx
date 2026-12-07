@@ -20,8 +20,8 @@ vi.mock('@/features/access/session-provider', () => ({
 }));
 vi.mock('@/components/feedback/toast', () => ({ useToast: () => ({ show: vi.fn() }) }));
 vi.mock('@/services/runtime/team-lead', () => ({ teamLeadService: { listTasks, listMembers, listProjects, getProjectFormOptions, saveTask } }));
-vi.mock('@/features/tasks/task-category-field', () => ({ TaskCategoryField: () => null }));
-vi.mock('@/features/tasks/task-client-field', () => ({ TaskClientField: () => null }));
+vi.mock('@/features/tasks/task-category-field', () => ({ TaskCategoryField: ({ onChange }: { onChange: (id: string) => void }) => <button type="button" onClick={() => onChange('category')}>Choose category</button> }));
+vi.mock('@/features/tasks/task-client-field', () => ({ TaskClientField: ({ onChange }: { onChange: (id: string) => void }) => <button type="button" onClick={() => onChange('client')}>Choose client</button> }));
 vi.mock('./task-review-queue', () => ({ TaskReviewQueue: () => null }));
 vi.mock('@/features/tasks/task-workflow', () => ({
   TaskWorkflowBoard: ({ tasks, scopeFilter }: { tasks: readonly { id: string; title: string }[]; scopeFilter?: React.ReactNode }) => (
@@ -112,6 +112,9 @@ it('defaults the task assignee to the creator and saves a selected teammate inst
   expect(assignee).toHaveValue('emp-lead');
   await user.selectOptions(assignee, 'emp-member');
   await user.type(dialog.getByLabelText(/Task title/), 'New task');
+  await user.click(dialog.getByRole('button', { name: 'Choose category' }));
+  await user.click(dialog.getByRole('button', { name: 'Choose client' }));
+  await user.type(dialog.getByLabelText(/Estimate in minutes/), '90');
   await user.click(dialog.getByRole('button', { name: 'Create task' }));
   await waitFor(() => expect(saveTask).toHaveBeenCalledWith('usr-lead',
     expect.objectContaining({ assigneeEmployeeId: 'emp-member' }), undefined));

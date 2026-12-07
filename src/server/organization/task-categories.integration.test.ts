@@ -5,6 +5,7 @@ import { createOperationsService } from '@/server/operations/composition';
 import { CRM, EMPLOYEE, USER, data, phase7Database } from '@/server/test/phase7-fixture';
 import { businessToday } from '@/lib/business-date';
 import { manageTaskCategories } from './task-categories';
+import { manageClients } from './clients';
 import { BackendTaskReviewViews } from './task-review-views';
 
 let env: Awaited<ReturnType<typeof phase7Database>>;
@@ -26,9 +27,10 @@ it('keeps categories unique and persists their selection in both task creation f
     auth.issueSession(admin.userId, 'category-test', null),
     auth.issueSession(employee.userId, 'category-test', null),
   ]);
+  const [client] = data(await manageClients(env.pool, { userId: admin.userId, roles: ['super_admin'] }, { action: 'create', name: 'Support client' }));
   const operations = createOperationsService(env.pool, data(adminSession).token);
   const task = data(await operations.saveTask(admin.userId, {
-    title: 'Assigned category test', projectId: CRM, categoryId: category.id,
+    title: 'Assigned category test', projectId: CRM, categoryId: category.id, clientId: client.id,
     billingType: 'billable',
     assigneeEmployeeId: EMPLOYEE(3), supportingMemberIds: [], startDate: businessToday(),
     dueDate: null, priority: 'medium', estimatedMinutes: 90, description: '', checklist: [],
@@ -37,13 +39,13 @@ it('keeps categories unique and persists their selection in both task creation f
   expect(data(await operations.getTask(admin.userId, task.id)).billingType).toBe('billable');
   const review = new BackendTaskReviewViews(env.pool, data(employeeSession).token);
   const input = {
-    title: 'Raised category test', projectId: CRM, categoryId: category.id,
+    title: 'Raised category test', projectId: CRM, categoryId: category.id, clientId: client.id,
     billingType: 'non_billable' as const,
-    dueDate: '', priority: 'medium' as const, estimatedMinutes: '90', description: '',
+    startDate: businessToday(), dueDate: '', priority: 'medium' as const, estimatedMinutes: '90', description: '',
   };
   const raised = data(await review.create(employee.userId, input));
-  expect((await env.rows('SELECT category_id,billing_type FROM tasks WHERE id=?', [raised.id]))[0])
-    .toMatchObject({ category_id: category.id, billing_type: 'non_billable' });
+  expect((await env.rows("SELECT category_id,client_id,DATE_FORMAT(start_date,'%Y-%m-%d') start_date,billing_type FROM tasks WHERE id=?", [raised.id]))[0])
+    .toMatchObject({ category_id: category.id, client_id: client.id, start_date: input.startDate, billing_type: 'non_billable' });
   data(await change({ action: 'setActive', id: category.id, isActive: false }));
   expect(data(await manageTaskCategories(env.pool, employee, { action: 'list' }))).toEqual([]);
   expect((await manageTaskCategories(env.pool, employee, { action: 'list', includeArchived: true })).status).toBe('not_found');

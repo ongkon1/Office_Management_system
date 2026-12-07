@@ -25,6 +25,9 @@ const service = (repository: TaskReviewRepository, sideEffects = effects()) =>
   new TaskReviewApplicationService(repository, sideEffects, () => '2026-09-02');
 const input = {
   projectId: 'p1',
+  categoryId: '00000000-0000-4000-8000-000000000001',
+  clientId: '00000000-0000-4000-8000-000000000002',
+  startDate: '2026-09-02',
   title: 'Work',
   priority: 'high',
   dueDate: '2026-09-20',
@@ -59,7 +62,7 @@ describe('self-created task application boundary', () => {
     }));
     expect(sideEffects.notify).not.toHaveBeenCalled();
     expect(sideEffects.audit).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'task.self_created', after: { reviewState: 'not_required' },
+      action: 'task.self_created', after: expect.objectContaining({ reviewState: 'not_required' }),
     }));
   });
 
@@ -123,6 +126,10 @@ describe('self-created task application boundary', () => {
     [{ dueDate: '2026-09-01' }, 'dueDate'],
     [{ dueDate: 'not-a-date' }, 'dueDate'],
     [{ estimatedMinutes: '0' }, 'estimatedMinutes'],
+    [{ categoryId: null }, 'categoryId'],
+    [{ clientId: null }, 'clientId'],
+    [{ startDate: '' }, 'startDate'],
+    [{ startDate: '2026-02-30' }, 'startDate'],
     [{ description: 'x'.repeat(5001) }, 'description'],
   ])('rejects invalid create input %o', async (override, field) => {
     const result = await service(repo()).raise('u', { ...input, ...override });

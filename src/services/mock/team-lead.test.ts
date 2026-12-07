@@ -44,6 +44,7 @@ describe('mockTeamLeadService scope and calculations', () => {
       dueDate: null,
       priority: 'medium',
       estimatedMinutes: 90,
+      categoryId: 'cat-design', clientId: 'client-acme',
       description: '',
       checklist: [],
     });

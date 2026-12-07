@@ -40,6 +40,7 @@ export interface EmployeeTaskFormInput {
   readonly title: string;
   readonly projectId: string;
   readonly priority: Priority;
+  readonly startDate: string;
   readonly dueDate: string;
   /** Whole minutes entered by the person raising the task. */
   readonly estimatedMinutes: string;
