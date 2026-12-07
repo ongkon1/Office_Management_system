@@ -9,6 +9,9 @@ import type { WorkLogInput } from '@/contracts/work-log';
 import { TimeApplication } from './application';
 import { MysqlTimeRepository } from './mysql-repository';
 import { BackendTimesheetService } from './adapters';
+import { AuthenticationService } from '@/server/authentication/service';
+import { MysqlAuthenticationStore } from '@/server/authentication/mysql-store';
+import { createTimeServices } from './composition';
 const employeeId = '40000000-0000-4000-8000-000000000003';
 const userId = '30000000-0000-4000-8000-000000000003';
 const divisionId = '10000000-0000-4000-8000-000000000001';
@@ -24,6 +27,38 @@ const create = (date: string, minutes = 420) => app.save({ ...input(date, minute
 beforeAll(async () => { db = await createIsolatedDatabase(); await db.connection.query(readFileSync(join(process.cwd(), 'scripts/seed-development.sql'), 'utf8')); const url = new URL(process.env.DATABASE_ADMIN_URL ?? 'mysql://root@127.0.0.1:3306/mysql'); url.pathname = `/${db.name}`; pool = mysql.createPool({ uri: url.toString(), timezone: 'Z', connectionLimit: 6 }); await pool.execute("INSERT INTO project_members(id,project_id,employee_id,effective_from) SELECT UUID(),id,?,'2026-01-01' FROM projects", [employeeId]); repository = new MysqlTimeRepository(pool); app = new TimeApplication(repository, async () => actor, () => now); });
 afterAll(async () => { await pool?.end(); await db?.dispose(); });
 describe('Modify B2 authoritative work-log workflows', () => {
+    it('loads concurrent authenticated timesheets and task history with one pool connection', async () => {
+        const auth = new AuthenticationService(new MysqlAuthenticationStore(pool));
+        const session = await auth.issueSession(userId, 'time-read-pool-test', null);
+        if (session.status !== 'success') throw new Error('Could not issue test session');
+        const url = new URL(process.env.DATABASE_ADMIN_URL ?? 'mysql://root@127.0.0.1:3306/mysql');
+        url.pathname = `/${db.name}`;
+        const single = mysql.createPool({ uri: url.toString(), timezone: 'Z', connectionLimit: 1 });
+        const date = '2026-09-02';
+        const taskId = input(date).taskId;
+        const services = () => createTimeServices(single, session.data.token).timesheets;
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const reads = Promise.all(Array.from({ length: 8 }, () => [
+                services().getDay({ employeeId, date }),
+                services().getTaskHistory(taskId),
+            ]).flat());
+            const results = await Promise.race([reads, new Promise<never>((_, reject) => {
+                deadline = setTimeout(() => reject(new Error('Time reads waited for a second MySQL connection')), 8_000);
+            })]);
+            for (const result of results) expect(result.status, JSON.stringify(result)).toBe('success');
+            expect(results[0]).toMatchObject({ data: { date } });
+            expect(results[1]).toMatchObject({ data: { taskId } });
+            expect(await services().getDay({ employeeId: 'unknown', date })).toMatchObject({ status: 'not_found' });
+            const signedOut = createTimeServices(single, 'invalid-session').timesheets;
+            expect(await signedOut.getTaskHistory(taskId)).toMatchObject({ status: 'unauthenticated' });
+        } finally {
+            clearTimeout(deadline);
+            await single.end();
+            await auth.logout(session.data.token);
+        }
+    }, 15_000);
+
     it('returns a selected range across a month boundary with existing day authorization', async () => {
         const service = new BackendTimesheetService(app);
         const range = { from: '2026-08-31', to: '2026-09-02' };

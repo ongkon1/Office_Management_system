@@ -81,7 +81,7 @@ export class TimeApplication {
         summary: DailySummary;
         actor: ActorPolicyContext;
     }>> {
-        return this.run(() => this.repository.transaction(async (tx) => {
+        return this.run(async () => {
             if (!dateSchema.safeParse(date).success)
                 return invalid('date', 'Enter a valid calendar date.');
             const actor = await this.resolveActor(date);
@@ -89,14 +89,17 @@ export class TimeApplication {
                 return unauthenticated;
             if (!this.canRead(actor, employeeId))
                 return notFound();
-            const context = await tx.context(employeeId, date);
-            if (!context)
-                return notFound();
-            const entries = context.entries.filter((e) => e.isActive && this.visible(actor, context, e));
-            const allVisible = entries.length === context.entries.filter((e) => e.isActive).length;
-            const summary = allVisible && locked(context) && context.snapshot ? context.snapshot : this.summary(employeeId, date, context, entries.filter((e) => e.state !== 'draft'));
-            return success({ context: { ...context, entries, snapshot: allVisible ? context.snapshot : null }, summary, actor });
-        }));
+            // The session resolver queries the pool. Finish it before checking out a transaction connection.
+            return this.repository.transaction(async (tx) => {
+                const context = await tx.context(employeeId, date);
+                if (!context)
+                    return notFound();
+                const entries = context.entries.filter((e) => e.isActive && this.visible(actor, context, e));
+                const allVisible = entries.length === context.entries.filter((e) => e.isActive).length;
+                const summary = allVisible && locked(context) && context.snapshot ? context.snapshot : this.summary(employeeId, date, context, entries.filter((e) => e.state !== 'draft'));
+                return success({ context: { ...context, entries, snapshot: allVisible ? context.snapshot : null }, summary, actor });
+            });
+        });
     }
     async summaries(employeeId: string, from: string, to: string): Promise<Result<readonly DailySummary[]>> {
         if (!dateSchema.safeParse(from).success || !dateSchema.safeParse(to).success || to < from || daysBetween(from, to) > 366)

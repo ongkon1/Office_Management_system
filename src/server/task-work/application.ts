@@ -23,6 +23,7 @@ type TaskRow = RowDataPacket & { id: string; project_id: string; division_id: st
 const missing = () => indistinguishableNotFound('task');
 const denied = () => ({ status: 'permission_denied' as const, code: 'FORBIDDEN' as const, message: 'You cannot change this task.' });
 const unauthenticated = () => ({ status: 'unauthenticated' as const, code: 'UNAUTHENTICATED' as const, message: 'Sign in to continue.', reason: 'no_session' as const });
+const unavailable = () => ({ status: 'error' as const, code: 'DEPENDENCY_FAILED' as const, message: 'The task operation could not be completed.', retryable: true });
 const stamp = (value: Date | string) => value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 const hash = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 
@@ -36,7 +37,7 @@ export class TaskWorkApplication {
             const result = await work(db, new MysqlTimeRepository(this.pool, db));
             if (result.status === 'success') await db.commit(); else await db.rollback();
             return result;
-        } catch { if (db) await db.rollback(); return { status: 'error', code: 'DEPENDENCY_FAILED', message: 'The task operation could not be completed.', retryable: true }; }
+        } catch { if (db) await db.rollback(); return unavailable(); }
         finally { db?.release(); }
     }
     private async task(db: PoolConnection, id: string, lock = false) {
@@ -199,8 +200,15 @@ export class TaskWorkApplication {
         });
     }
     async history(taskId: string): Promise<Result<TaskHistoryView>> {
+        const date = localParts(this.now(), 'Asia/Dhaka').date;
+        let actor: ActorPolicyContext | null;
+        try {
+            actor = await this.resolveActor(date);
+        } catch {
+            return unavailable();
+        }
+        if (!actor) return unauthenticated();
         return this.transaction(async (db, time) => {
-            const date = localParts(this.now(), 'Asia/Dhaka').date; const actor = await this.resolveActor(date); if (!actor) return unauthenticated();
             const task = await this.task(db, taskId); if (!task?.is_active || !(await this.scope(db, actor, task, date)).read) return missing();
             const [rows] = await db.execute<RowDataPacket[]>("SELECT tr.*,a.after_protected FROM task_status_transitions tr LEFT JOIN audit_events a ON a.resource_id=tr.id AND a.action='task.transition' WHERE tr.task_id=? ORDER BY tr.changed_at_utc,tr.id", [taskId]);
             const items: TaskHistoryItemView[] = rows.map(r => {
