@@ -427,13 +427,16 @@ function TransitionPanel({
    * Completing can record the last of the work at the same time. The minutes
    * are an ordinary work log — saved first, through the same rules as the
    * timesheet (24-hour day, overtime reason, locked period) — and only then is
-   * the task completed. The transition itself still adds no time.
+   * the task completed. Direct completion records the estimate with the transition.
    */
   const viewerEmployeeId = viewerEmployeeIdProp ?? '';
-  const canLogOnCompletion = toStatus === 'completed' && task.status === 'in_progress'
+  const directCompletion = task.status === 'pending' && toStatus === 'completed';
+  const canLogOnCompletion = toStatus === 'completed' && (task.status === 'in_progress' || directCompletion)
     && task.canLogWorkWhenInProgress && task.assignee?.id === viewerEmployeeId
     && Boolean(viewerEmployeeId && task.project.id && task.division.id);
-  const [logMinutes, setLogMinutes] = React.useState<number | null>(null);
+  const [logMinutes, setLogMinutes] = React.useState<number | null>(() =>
+    task.estimated.minutes > 0 ? task.estimated.minutes : null,
+  );
   const [completedWork, setCompletedWork] = React.useState('');
   const [workLocation, setWorkLocation] = React.useState<WorkLocation>('office');
   const [overtimeReason, setOvertimeReason] = React.useState('');
@@ -467,8 +470,8 @@ function TransitionPanel({
         fieldErrors: [{
           field: 'note',
           code: 'TRANSITION_NOTE_REQUIRED',
-          message: 'Enter a reason for reopening this task.',
-          guidance: 'Explain why more work is needed before reopening.',
+          message: directCompletion ? 'Enter a reason for completing this task directly.' : 'Enter a reason for reopening this task.',
+          guidance: directCompletion ? 'Explain why the task is being completed from Pending.' : 'Explain why more work is needed before reopening.',
         }],
         focusField: 'note',
       });
@@ -498,7 +501,7 @@ function TransitionPanel({
       setFailure({
         status: 'validation_failure',
         code: 'VALIDATION_FAILED',
-        message: 'Enter the actual time spent on the selected date.',
+        message: directCompletion ? 'Direct completion requires a positive estimate. Start the task to enter actual time instead.' : 'Enter the actual time spent on the selected date.',
         focusField: 'durationMinutes',
         fieldErrors: [{
           field: 'durationMinutes',
@@ -510,7 +513,7 @@ function TransitionPanel({
       return;
     }
 
-    const willLog = canLogOnCompletion && loggedMinutes === null;
+    const willLog = canLogOnCompletion && !directCompletion && loggedMinutes === null;
     setSubmitting(true);
     setFailure(null);
     if (willLog) {
@@ -541,12 +544,16 @@ function TransitionPanel({
       actorRole,
       note: note.trim() || null,
       idempotencyKey,
+      ...(directCompletion && canLogOnCompletion && {
+        directWork: { workLocation, overtimeReason: overtimeReason.trim() || null, criticalExplanation: criticalExplanation.trim() || null },
+      }),
     });
     setSubmitting(false);
     if (result.status === 'success') {
       setCompleted(true);
       onMoved();
-      const recorded = loggedMinutes ?? (willLog ? logMinutes : null);
+      const recorded = loggedMinutes ?? (willLog || (directCompletion && canLogOnCompletion) ? logMinutes : null);
+      if (recorded !== null) setLoggedMinutes(recorded);
       toast.show({
         tone: 'success',
         title: `${label} successful`,
@@ -555,6 +562,10 @@ function TransitionPanel({
           : `${task.title} is now ${TASK_STATUS_LABEL[toStatus]}. No active time was added.`,
       });
       return;
+    }
+    if (directCompletion && result.status === 'validation_failure') {
+      setNeedsOvertimeReason(result.fieldErrors.some(error => error.field === 'overtimeReason'));
+      setNeedsCriticalExplanation(result.fieldErrors.some(error => error.field === 'criticalExplanation'));
     }
     setFailure(result);
   }
@@ -661,7 +672,7 @@ function TransitionPanel({
       {toStatus === 'completed' && task.canLogWorkWhenInProgress && (
         <div className="mt-4 rounded-md border border-border p-4">
           <p className="text-body-sm font-semibold text-ink">Final work</p>
-          {canLogOnCompletion && (
+          {canLogOnCompletion && !directCompletion && (
             <Field label="Work date" required className="mt-3"
               helperText="Choose the day you worked. The time goes on that day's timesheet."
               error={!validWorkDate ? 'Choose today or an earlier date.' : fieldMessage(failure, 'workDate')}>
@@ -696,11 +707,17 @@ function TransitionPanel({
             ) : (
               <div className="mt-3 space-y-3">
                 <p className="text-caption text-ink-muted">
-                  Enter the actual time spent on the selected date.
+                  {directCompletion
+                    ? `The task estimate will be recorded on the ${workDateLabel} timesheet when you confirm.`
+                    : 'Enter the actual time spent on the selected date.'}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Time spent" required helperText="Hours and minutes, for example 1:30." error={fieldMessage(failure, 'durationMinutes')}>
-                    <DurationInput value={logMinutes} onValueChange={setLogMinutes} disabled={submitting} />
+                  <Field label="Time spent" required
+                    helperText={directCompletion ? 'Uses the task estimate.' : task.estimated.minutes > 0
+                      ? 'Starts with the task estimate. Adjust it to the time you worked on this date.'
+                      : 'Enter hours and minutes, for example 1:30.'}
+                    error={fieldMessage(failure, 'durationMinutes')}>
+                    <DurationInput value={logMinutes} onValueChange={setLogMinutes} readOnly={directCompletion} disabled={submitting} />
                   </Field>
                   <Field label="Work location">
                     <Select
@@ -711,9 +728,9 @@ function TransitionPanel({
                     />
                   </Field>
                 </div>
-                <Field label="What you finished (optional)" error={fieldMessage(failure, 'completedWork')}>
+                {!directCompletion && <Field label="What you finished (optional)" error={fieldMessage(failure, 'completedWork')}>
                   <Input value={completedWork} onChange={(event) => setCompletedWork(event.target.value)} disabled={submitting} />
-                </Field>
+                </Field>}
                 {needsOvertimeReason && (
                   <Field label="Overtime reason" required helperText="The selected day goes above eight hours." error={fieldMessage(failure, 'overtimeReason')}>
                     <Input value={overtimeReason} onChange={(event) => setOvertimeReason(event.target.value)} disabled={submitting} />
@@ -750,7 +767,7 @@ function TransitionPanel({
         required={noteRequired}
         helperText={
           noteRequired
-            ? 'Explain why the task needs more work. The original completion remains in history.'
+            ? directCompletion ? 'Explain why you are completing the task directly.' : 'Explain why the task needs more work. The original completion remains in history.'
             : 'Describe the outcome or context. This note does not add active time.'
         }
         error={noteError}
@@ -1030,7 +1047,7 @@ export function TaskWorkflowBoard({
       {view === 'workflow' && activeLayout === 'board' && (
         <div className="mt-4 flex items-start gap-2 text-caption text-ink-muted">
           <GripVertical aria-hidden className="mt-px size-4 shrink-0" />
-          <p>On larger screens, drag a task to another status or use its visible action buttons. Moving a task never records active time.</p>
+          <p>On larger screens, drag a task to another status or use its action buttons. When you complete your own task, the form shows what time will be recorded.</p>
         </div>
       )}
       <p className="sr-only" aria-live="polite">{announcement}</p>

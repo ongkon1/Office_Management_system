@@ -16,6 +16,7 @@ import type {
   TeamLeadDashboardView,
   TeamTimesheetRowView,
   TimesheetDayView,
+  TimesheetMonthView,
 } from './view-models';
 import type { DurationVarianceView } from './work-log';
 import type { TaskReviewStateView } from './task-review';
@@ -235,6 +236,7 @@ export interface TeamLeadService {
   getDashboard(userId: string): Promise<Result<TeamLeadDashboardView>>;
   listMembers(userId: string): Promise<Result<readonly TeamMemberView[]>>;
   listTimesheets(userId: string): Promise<Result<readonly TeamTimesheetRowView[]>>;
+  getTimesheetMonth(userId: string, employeeId: string, month: string): Promise<Result<TimesheetMonthView & { readonly employee: EmployeeRef }>>;
   getTimesheet(userId: string, employeeId: string, date: IsoDate): Promise<Result<TimesheetDayView>>;
   addRemark(input: {
     userId: string;

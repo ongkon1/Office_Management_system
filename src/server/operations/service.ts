@@ -1097,6 +1097,14 @@ export class OperationsService {
     if (!a || !a.employeeIds.has(employeeId)) return absent("Timesheet");
     return this.time.teamTimesheets.getEmployeeDay({ employeeId, date: on });
   }
+  async getTimesheetMonth(userId: string, employeeId: string, month: string) {
+    const actor = await this.lead(userId);
+    if (!actor?.employeeIds.has(employeeId)) return absent("Timesheet");
+    const result = await this.time.teamTimesheets.getEmployeeMonth(employeeId, month);
+    if (result.status !== "success") return result;
+    const employee = await this.time.application.repository.employeeRef(employeeId);
+    return employee ? success({ ...result.data, employee }) : absent("Timesheet");
+  }
   async addRemark(input: Parameters<TeamLeadService["addRemark"]>[0]) {
     const a = await this.lead(input.userId);
     if (!a || !a.employeeIds.has(input.employeeId)) return absent("Employee");

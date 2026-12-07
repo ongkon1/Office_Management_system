@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { dateSchema } from '@/server/time/validation';
+import { dateSchema, entryInputSchema } from '@/server/time/validation';
 const id = z.string().min(1).max(36);
 const status = z.enum(['pending', 'in_progress', 'completed']);
 export const transitionInputSchema = z.object({
@@ -8,6 +8,7 @@ export const transitionInputSchema = z.object({
     actorRole: z.enum(['employee', 'team_lead', 'super_admin', 'hr_manager', 'management']),
     note: z.string().trim().max(10000).nullable(),
     idempotencyKey: z.string().trim().min(1).max(128), expectedVersion: z.number().int().positive(),
+    directWork: entryInputSchema.pick({ workLocation: true, overtimeReason: true, criticalExplanation: true }).optional(),
 }).strict();
 export const assignmentInputSchema = z.object({ taskId: id, assigneeEmployeeId: id, expectedVersion: z.number().int().positive(), idempotencyKey: z.string().trim().min(1).max(128) }).strict();
 export const taskDeleteInputSchema = assignmentInputSchema.omit({ assigneeEmployeeId: true });

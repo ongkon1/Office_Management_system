@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '@/components/feedback/toast';
@@ -14,7 +14,8 @@ import {
   resetDemoAccountState,
   updateDemoAccount,
 } from '@/services/mock/accounts';
-import { TeamMembers } from './team-overview';
+import { TeamMembers, TeamTimesheets } from './team-overview';
+import { TeamTimesheetMonth } from './team-timesheet-month';
 
 /**
  * `OH-FE-0308`, `OH-FE-0309`, `OH-FE-0311`, `OH-FE-0312` — what a department
@@ -28,9 +29,10 @@ import { TeamMembers } from './team-overview';
  */
 
 const session = vi.hoisted(() => ({ userId: 'usr-2001' }));
+const push = vi.hoisted(() => vi.fn());
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push, replace: vi.fn() }),
   usePathname: () => '/team',
   useSearchParams: () => new URLSearchParams(''),
 }));
@@ -40,9 +42,32 @@ vi.mock('@/features/access/session-provider', () => ({
 }));
 
 beforeEach(() => {
+  push.mockClear();
   mockStore.reset();
   resetDepartmentState();
   session.userId = 'usr-2001';
+});
+
+it('opens employee month details from Team Timesheets', async () => {
+  render(<TeamTimesheets />);
+  const team = await screen.findByRole('table', { name: 'Assigned team timesheets' });
+  const links = within(team).getAllByRole('link', { name: 'Timesheet details for Nadia Rahman' });
+  expect(links[0]).toHaveAttribute('href', '/team/timesheets/emp-1001');
+});
+
+it('shows the selected month by day and preserves the daily work-log links', async () => {
+  const { rerender } = render(<TeamTimesheetMonth employeeId="emp-1001" month="2026-09" today="2026-09-02" />);
+  const september = await screen.findByRole('table', { name: /September 2026 timesheet/ });
+  expect(within(september).getAllByRole('row')).toHaveLength(31);
+  expect(within(september).getByRole('link', { name: 'View work logs for 2 Sep 2026' })).toHaveAttribute('href', '/team/timesheets/emp-1001/2026-09-02');
+  fireEvent.change(screen.getByLabelText(/Month and year/), { target: { value: '2026-08' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Show month' }));
+  expect(push).toHaveBeenCalledWith('/team/timesheets/emp-1001?month=2026-08');
+
+  rerender(<TeamTimesheetMonth employeeId="emp-1001" month="2026-08" today="2026-09-02" />);
+  const august = await screen.findByRole('table', { name: /August 2026 timesheet/ });
+  expect(within(august).getAllByRole('row')).toHaveLength(32);
+  expect(within(august).getByRole('link', { name: 'View work logs for 31 Aug 2026' })).toBeInTheDocument();
 });
 
 function renderTeam() {

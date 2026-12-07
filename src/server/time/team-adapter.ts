@@ -11,6 +11,9 @@ export class BackendTeamTimesheetService implements TeamTimesheetService {
         employeeId: string;
         date: string;
     }) { return new BackendTimesheetService(this.app).getDay(input); }
+    async getEmployeeMonth(employeeId: string, month: string) {
+        return new BackendTimesheetService(this.app).getMonth({ employeeId, month }, true);
+    }
     async listTeamDays(query: ListQuery) {
         const range = query.filters?.dateRange;
         if (!range)

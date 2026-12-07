@@ -436,6 +436,7 @@ describe('task workflow board', () => {
 
 describe('completing a task can log its final work', () => {
   const owned = () => boardTask({
+    estimated: toDurationView(90),
     project: { id: 'prj-vp2', name: 'Vision Platform v2', code: 'PIA-VP2' },
     division: { id: 'pia', name: 'PowerInAI', code: 'PIA' },
   });
@@ -453,11 +454,30 @@ describe('completing a task can log its final work', () => {
     return { user, dialog, field: await within(dialog).findByLabelText(/Time spent/) };
   }
 
-  it('saves the time as a work log for today, then completes the task', async () => {
+  it('uses the read-only estimate when directly completing an owned Pending task', async () => {
+    const task = mockStore.findTask('tsk-1')!;
+    mockStore.updateTask(task.id, { ...task, status: 'pending', estimatedMinutes: 90 });
+    const before = await activeToday();
+    renderBoard({ ...owned(), status: 'pending' }, vi.fn(), 'emp-1001', 'team_lead');
+    const user = userEvent.setup();
+    const board = within(screen.getByLabelText('Task status board'));
+    await user.click(board.getByRole('button', { name: 'Complete directly' }));
+    const dialog = await screen.findByRole('dialog');
+    const field = await within(dialog).findByLabelText(/Time spent/);
+    expect(field).toHaveValue('1:30');
+    expect(field).toHaveAttribute('readonly');
+    await user.type(within(dialog).getByLabelText(/^Reason/), 'Finished before the board was updated.');
+    await submitTransition(within(dialog).getByRole('button', { name: 'Complete directly' }));
+    await screen.findByText('1:30 was saved on the 2 Sep 2026 timesheet.');
+    expect(mockStore.findTask(task.id)?.status).toBe('completed');
+    expect(await activeToday()).toBe(before + 90);
+  });
+
+  it('prefills the estimate and saves it as a work log if left unchanged', async () => {
     const before = await activeToday();
     const { user, dialog, field } = await openComplete();
-    await user.type(field, '1:30');
-    await user.tab();
+    expect(field).toHaveValue('1:30');
+    expect(await activeToday()).toBe(before);
     await user.type(within(dialog).getByLabelText(/What you finished/), 'Benchmark results written up');
     await submitTransition(within(dialog).getByRole('button', { name: 'Complete' }));
     await screen.findByText('1:30 was saved on the 2 Sep 2026 timesheet.');
@@ -483,6 +503,8 @@ describe('completing a task can log its final work', () => {
     expect(within(dialog).getByRole('button', { name: 'Complete' })).toBeDisabled();
     fireEvent.change(date, { target: { value: past } });
     const field = await within(dialog).findByLabelText(/Time spent/);
+    expect(field).toHaveValue('1:30');
+    await user.clear(field);
     await user.type(field, '0:30');
     await user.tab();
     await submitTransition(within(dialog).getByRole('button', { name: 'Complete' }));
@@ -494,7 +516,9 @@ describe('completing a task can log its final work', () => {
 
   it('requires actual time before completing an owned task', async () => {
     const before = await activeToday();
-    const { dialog } = await openComplete();
+    const { user, dialog, field } = await openComplete();
+    await user.clear(field);
+    await user.tab();
     await submitTransition(within(dialog).getByRole('button', { name: 'Complete' }));
     expect(await within(dialog).findByText('Actual time is required to complete your task.')).toBeInTheDocument();
     expect(within(dialog).queryByText(/task status updated/i)).not.toBeInTheDocument();
@@ -505,6 +529,7 @@ describe('completing a task can log its final work', () => {
   it('saves the time and completes the task with a blank outcome', async () => {
     const before = await activeToday();
     const { user, dialog, field } = await openComplete();
+    await user.clear(field);
     await user.type(field, '0:45');
     await user.tab();
     await submitTransition(within(dialog).getByRole('button', { name: 'Complete' }));

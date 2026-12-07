@@ -12,6 +12,8 @@ import { BackendTimesheetService } from './adapters';
 import { AuthenticationService } from '@/server/authentication/service';
 import { MysqlAuthenticationStore } from '@/server/authentication/mysql-store';
 import { createTimeServices } from './composition';
+import { createOperationsService } from '@/server/operations/composition';
+import { BackendTeamTimesheetService } from './team-adapter';
 const employeeId = '40000000-0000-4000-8000-000000000003';
 const userId = '30000000-0000-4000-8000-000000000003';
 const divisionId = '10000000-0000-4000-8000-000000000001';
@@ -70,6 +72,48 @@ describe('Modify B2 authoritative work-log workflows', () => {
         }
         expect((await service.getRange({ employeeId, range: { from: range.to, to: range.from } })).status).toBe('validation_failure');
         expect((await service.getRange({ employeeId: 'other', range })).status).toBe('not_found');
+    });
+
+    it('returns a full Team Lead month with the same scoped totals as the day view', async () => {
+        const leadId = '30000000-0000-4000-8000-000000000002';
+        const auth = new AuthenticationService(new MysqlAuthenticationStore(pool));
+        const session = await auth.issueSession(leadId, 'team-month-test', null);
+        if (session.status !== 'success') throw new Error('Could not issue Team Lead session');
+        const service = createOperationsService(pool, session.data.token);
+        const result = await service.getTimesheetMonth(leadId, employeeId, '2026-09');
+        expect(result.status, JSON.stringify(result)).toBe('success');
+        if (result.status === 'success') {
+            expect(result.data.employee.id).toBe(employeeId);
+            expect(result.data.days).toHaveLength(30);
+            expect(result.data.days[0].date).toBe('2026-09-01');
+            expect(result.data.days[29].date).toBe('2026-09-30');
+            expect(result.data.days.find(day => day.date === '2026-09-04')?.attendance).toBe('weekly_off');
+            expect(result.data.days.find(day => day.date === '2026-09-10')?.attendance).toBe('approved_leave');
+            const day = await service.getTimesheet(leadId, employeeId, '2026-09-02');
+            expect(day.status).toBe('success');
+            if (day.status === 'success') {
+                expect(result.data.days.find(row => row.date === day.data.date)?.active).toEqual(day.data.summary.active);
+                expect(day.data.summary.active.minutes).toBeLessThan(420);
+            }
+        }
+        expect(await service.getTimesheetMonth(leadId, employeeId, '2026-13')).toMatchObject({ status: 'validation_failure' });
+        const outOfScope = await service.getTimesheetMonth(leadId, '40000000-0000-4000-8000-000000000007', '2026-09');
+        expect(outOfScope.status).toBe('not_found');
+        expect(outOfScope).toEqual(await service.getTimesheetMonth(leadId, randomUUID(), '2026-09'));
+        expect(await service.getTimesheetMonth(userId, employeeId, '2026-09')).toEqual(outOfScope);
+        await auth.logout(session.data.token);
+    });
+
+    it('omits dates outside an effective lead assignment before totaling the month', async () => {
+        const partial = new TimeApplication(repository, async date => ({
+            ...actor, roles: ['team_lead'], employeeId: 'lead', employeeIds: new Set(date >= '2026-09-15' ? [employeeId] : []),
+        }));
+        const result = await new BackendTeamTimesheetService(partial).getEmployeeMonth(employeeId, '2026-09');
+        expect(result).toMatchObject({ status: 'success', data: { totals: { active: { minutes: 0 } } } });
+        if (result.status === 'success') {
+            expect(result.data.days).toHaveLength(16);
+            expect(result.data.days[0].date).toBe('2026-09-15');
+        }
     });
 
     it('BE-0403/0404/0406 stores one break and exact integer daily totals', async () => { const r = await create('2026-09-07'); expect(r.status, JSON.stringify(r)).toBe('success'); const day = await app.day(employeeId, '2026-09-07'); expect(day.status).toBe('success'); if (day.status === 'success')

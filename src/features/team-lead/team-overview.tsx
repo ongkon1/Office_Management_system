@@ -29,6 +29,7 @@ import { Dialog } from '@/components/feedback/overlay';
 import { StepIndicator } from '@/components/feedback/disclosure';
 import { useToast } from '@/components/feedback/toast';
 import { REMARK_STATE_LABEL } from '@/lib/status';
+import { formatMonth } from '@/lib/format';
 
 function LoadingPage({ label }: { label: string }) {
   return (
@@ -538,8 +539,11 @@ const STATUS_OPTIONS = [
   { value: 'overtime', label: 'Overtime' }, { value: 'critical', label: 'Critical' },
 ] as const;
 
+function EmployeeTimesheetLink({ employee }: { employee: TeamTimesheetRowView['employee'] }) {
+  return <LinkButton size="sm" href={`/team/timesheets/${employee.id}`} aria-label={`Timesheet details for ${employee.fullName}`}>Details</LinkButton>;
+}
+
 export function TeamTimesheets() {
-  const router = useRouter();
   const { user } = useSession();
   const [statuses, setStatuses] = React.useState<readonly string[]>(() => {
     if (typeof window === 'undefined') return [];
@@ -565,6 +569,7 @@ export function TeamTimesheets() {
     { key: 'divisions', header: 'Division contribution', hideBelow: 'lg', render: (row) => <div className="flex flex-wrap gap-1">{row.divisionContributions.map((item) => <Badge key={item.division.id} tone="neutral">{item.division.code} {item.active.display}</Badge>)}</div> },
     { key: 'location', header: 'Location', hideBelow: 'md', render: (row) => row.workLocations.join(', ') || 'Not recorded' },
     { key: 'status', header: 'Status', alwaysVisible: true, render: (row) => <StatusIndicator status={row.status.status} /> },
+    { key: 'details', header: 'Timesheet', alwaysVisible: true, render: (row) => <EmployeeTimesheetLink employee={row.employee} /> },
   ];
   return (
     <PageContainer>
@@ -574,7 +579,7 @@ export function TeamTimesheets() {
         <Button variant="secondary" size="sm" onClick={() => { window.localStorage.setItem('oms.team-timesheet-statuses', JSON.stringify(statuses)); setSaved(true); window.setTimeout(() => setSaved(false), 2000); }}>{saved ? 'Filter saved' : 'Save filter'}</Button>
       </FilterBar>
       {selectedIds.length > 0 && <p role="status" className="mt-4 rounded-md border border-accent-border bg-accent-subtle p-3 text-body-sm text-ink">{selectedIds.length} record{selectedIds.length === 1 ? '' : 's'} selected. Open each record for review; daily status is never changed in bulk.</p>}
-      <DataTable className="mt-4" rows={rows} columns={columns} getRowId={(row) => `${row.employee.id}-${row.date}`} caption="Assigned team timesheets" selectedIds={selectedIds} onSelectionChange={setSelectedIds} onRowClick={(row) => router.push(row.href)} emptyState={{ variant: 'no-results', title: 'No matching timesheets', description: 'Clear filters to see all assigned records.' }} renderMobileCard={(row) => <div><div className="flex items-start justify-between gap-2"><div><p className="font-semibold text-ink">{row.employee.fullName}</p><p className="text-caption text-ink-muted">{row.dateLabel}</p></div><StatusIndicator status={row.status.status} /></div><div className="mt-3 grid grid-cols-3 gap-2 text-center"><div><p className="text-caption text-ink-muted">Active</p><Duration value={row.active} /></div><div><p className="text-caption text-ink-muted">Break</p><Duration value={row.break} /></div><div><p className="text-caption text-ink-muted">Total</p><Duration value={row.total} emphasis /></div></div><p className="mt-3 text-caption text-ink-muted"><MapPin aria-hidden className="mr-1 inline size-3.5" />{row.workLocations.join(', ') || 'Not recorded'}</p></div>} />
+      <DataTable className="mt-4" rows={rows} columns={columns} getRowId={(row) => `${row.employee.id}-${row.date}`} caption="Assigned team timesheets" selectedIds={selectedIds} onSelectionChange={setSelectedIds} emptyState={{ variant: 'no-results', title: 'No matching timesheets', description: 'Clear filters to see all assigned records.' }} renderMobileCard={(row) => <div><div className="flex items-start justify-between gap-2"><div><p className="font-semibold text-ink">{row.employee.fullName}</p><p className="text-caption text-ink-muted">{row.dateLabel}</p></div><StatusIndicator status={row.status.status} /></div><div className="mt-3 grid grid-cols-3 gap-2 text-center"><div><p className="text-caption text-ink-muted">Active</p><Duration value={row.active} /></div><div><p className="text-caption text-ink-muted">Break</p><Duration value={row.break} /></div><div><p className="text-caption text-ink-muted">Total</p><Duration value={row.total} emphasis /></div></div><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-caption text-ink-muted"><MapPin aria-hidden className="mr-1 inline size-3.5" />{row.workLocations.join(', ') || 'Not recorded'}</p><EmployeeTimesheetLink employee={row.employee} /></div></div>} />
     </PageContainer>
   );
 }
@@ -595,6 +600,8 @@ export function TeamTimesheetDetail({ employeeId, date }: { employeeId: string; 
   if (state.status !== 'success') return <PageContainer><EmptyState variant="no-results" title="Timesheet not found" description="The record may be outside your assigned scope." /></PageContainer>;
   const day = state.data;
   const employeeName = day.employee?.fullName ?? employeeId;
+  const month = date.slice(0, 7);
+  const monthHref = `/team/timesheets/${employeeId}?month=${month}`;
   const correctionTargets = day.entries.filter(
     (entry) => !entry.isDraft && entry.recordKind === 'work_log',
   );
@@ -629,7 +636,7 @@ export function TeamTimesheetDetail({ employeeId, date }: { employeeId: string; 
   }
   return (
     <PageContainer>
-      <PageHeader title={`${employeeName} · ${day.dateLabel}`} crumbs={[{ label: 'Team Timesheets', href: '/team/timesheets' }, { label: day.dateLabel }]} backHref="/team/timesheets" backLabel="Team timesheets" meta={<><ScopeBadge /><StatusIndicator status={day.summary.status.status} /></>} />
+      <PageHeader title={`${employeeName} · ${day.dateLabel}`} crumbs={[{ label: 'Team Timesheets', href: '/team/timesheets' }, { label: formatMonth(month), href: monthHref }, { label: day.dateLabel }]} backHref={monthHref} backLabel="Monthly timesheet" meta={<><ScopeBadge /><StatusIndicator status={day.summary.status.status} /></>} />
       <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(20rem,0.75fr)]">
         <div className="space-y-5">
           <Card><CardHeader title="Calculation breakdown" description={`Policy v${day.policyVersion} · ${day.timezone}`} /><dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4"><div><dt className="text-caption text-ink-muted">Active work</dt><dd className="text-metric text-ink"><Duration value={day.summary.active} /></dd></div><div><dt className="text-caption text-ink-muted">Separate break</dt><dd className="text-metric text-ink"><Duration value={day.summary.break} /></dd></div><div><dt className="text-caption text-ink-muted">Total</dt><dd className="text-metric text-ink"><Duration value={day.summary.total} /></dd></div><div><dt className="text-caption text-ink-muted">Required active</dt><dd className="text-metric text-ink"><Duration value={day.summary.requiredActive} /></dd></div></dl></Card>

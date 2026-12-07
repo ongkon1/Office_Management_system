@@ -38,7 +38,7 @@ import {
   findAccountByUserId,
 } from './accounts';
 import { actualProjectMinutes, actualTaskMinutes } from './organization';
-import { buildDayView, summaryFor } from './timesheet';
+import { buildDayView, mockTimesheetService, summaryFor } from './timesheet';
 import { mockStore } from './store';
 import { toReviewStateView } from './task-review';
 import type { DepartmentLeadScope } from '@/contracts/domain';
@@ -574,6 +574,12 @@ export const mockTeamLeadService: TeamLeadService = {
         href: '/evaluations',
       },
     });
+  },
+
+  async getTimesheetMonth(userId, employeeId, month) {
+    if (!inEmployeeScope(userId, employeeId)) return notFound('Timesheet was not found.');
+    const result = await mockTimesheetService.getMonth({ employeeId, month });
+    return result.status === 'success' ? success({ ...result.data, employee: employeeRef(employeeId) }) : result;
   },
 
   async getTimesheet(userId, employeeId, date) {

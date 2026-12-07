@@ -582,6 +582,65 @@ function workLogValidationContext(input: WorkLogInput, excludeWorkLogId?: string
   };
 }
 
+function saveMockWorkLog(input: WorkLogInput, directCompletion = false) {
+  const previousId = appliedKeys.get(input.idempotencyKey);
+  if (previousId) {
+    const previous = mockStore.findEntry(previousId);
+    const workLog = previous ? entryAsWorkLog(previous) : null;
+    if (workLog) return success(workLog);
+  }
+
+  if (mockStore.isDateLocked(input.workDate)) {
+    return lockedPeriodConflict(input.workDate, 'save');
+  }
+
+  const beforeStatus = summaryFor(input.employeeId, input.workDate).status;
+  const context = workLogValidationContext(input);
+  const tasks = directCompletion
+    ? context.tasks.map(task => task.id === input.taskId && task.status === 'pending' ? { ...task, status: 'in_progress' as const } : task)
+    : context.tasks;
+  const errors = validateWorkLog(input, { ...context, tasks });
+  if (errors.length) {
+    return {
+      status: 'validation_failure' as const,
+      code: 'VALIDATION_FAILED' as const,
+      message: errors.length === 1 ? 'This work log cannot be saved yet.' : `${errors.length} fields need attention.`,
+      fieldErrors: errors,
+      focusField: errors[0].field,
+    };
+  }
+
+  const id = nextId('wl');
+  const entry = toStoredWorkLogEntry(input, id);
+  mockStore.addEntry(entry);
+  workLogMetadata.set(id, { source: input.source, idempotencyKey: input.idempotencyKey });
+  appliedKeys.set(input.idempotencyKey, id);
+  if (input.overtimeReason || input.criticalExplanation) {
+    mockStore.setDayReason(input.employeeId, input.workDate, {
+      overtimeReason: input.overtimeReason ?? undefined,
+      criticalExplanation: input.criticalExplanation ?? undefined,
+    });
+  }
+  const afterStatus = summaryFor(input.employeeId, input.workDate).status;
+  if ((afterStatus === 'overtime' || afterStatus === 'critical') && afterStatus !== beforeStatus) {
+    const recipients = DEMO_ACCOUNTS.filter(
+      (account) => account.primaryRole === 'hr_manager' ||
+        (account.primaryRole === 'team_lead' && account.scopedEmployeeIds.includes(input.employeeId)),
+    );
+    for (const recipient of recipients) {
+      addMockNotification({
+        recipientUserId: recipient.userId,
+        type: afterStatus === 'critical' ? 'critical_time' : 'overtime',
+        title: afterStatus === 'critical' ? 'Critical daily total recorded' : 'Overtime daily total recorded',
+        body: `A daily total on ${formatDate(input.workDate)} needs review. Open the timesheet for authorized details.`,
+        href: `/team/timesheets/${input.employeeId}/${input.workDate}`,
+        relatedLabel: `Timesheet, ${formatDate(input.workDate)}`,
+      });
+    }
+  }
+  return success(entryAsWorkLog(entry)!);
+}
+
 function toStoredWorkLogEntry(input: WorkLogInput, id: string): TimeEntry {
   const actor = { userId: 'usr-mock', displayName: 'You' };
   const stamp = new Date().toISOString();
@@ -703,58 +762,7 @@ const mockTimesheetServiceImpl = {
 
   async createWorkLog(input: WorkLogInput) {
     await delay();
-    const previousId = appliedKeys.get(input.idempotencyKey);
-    if (previousId) {
-      const previous = mockStore.findEntry(previousId);
-      const workLog = previous ? entryAsWorkLog(previous) : null;
-      if (workLog) return success(workLog);
-    }
-
-    if (mockStore.isDateLocked(input.workDate)) {
-      return lockedPeriodConflict(input.workDate, 'save');
-    }
-
-    const beforeStatus = summaryFor(input.employeeId, input.workDate).status;
-    const errors = validateWorkLog(input, workLogValidationContext(input));
-    if (errors.length) {
-      return {
-        status: 'validation_failure' as const,
-        code: 'VALIDATION_FAILED' as const,
-        message: errors.length === 1 ? 'This work log cannot be saved yet.' : `${errors.length} fields need attention.`,
-        fieldErrors: errors,
-        focusField: errors[0].field,
-      };
-    }
-
-    const id = nextId('wl');
-    const entry = toStoredWorkLogEntry(input, id);
-    mockStore.addEntry(entry);
-    workLogMetadata.set(id, { source: input.source, idempotencyKey: input.idempotencyKey });
-    appliedKeys.set(input.idempotencyKey, id);
-    if (input.overtimeReason || input.criticalExplanation) {
-      mockStore.setDayReason(input.employeeId, input.workDate, {
-        overtimeReason: input.overtimeReason ?? undefined,
-        criticalExplanation: input.criticalExplanation ?? undefined,
-      });
-    }
-    const afterStatus = summaryFor(input.employeeId, input.workDate).status;
-    if ((afterStatus === 'overtime' || afterStatus === 'critical') && afterStatus !== beforeStatus) {
-      const recipients = DEMO_ACCOUNTS.filter(
-        (account) => account.primaryRole === 'hr_manager' ||
-          (account.primaryRole === 'team_lead' && account.scopedEmployeeIds.includes(input.employeeId)),
-      );
-      for (const recipient of recipients) {
-        addMockNotification({
-          recipientUserId: recipient.userId,
-          type: afterStatus === 'critical' ? 'critical_time' : 'overtime',
-          title: afterStatus === 'critical' ? 'Critical daily total recorded' : 'Overtime daily total recorded',
-          body: `A daily total on ${formatDate(input.workDate)} needs review. Open the timesheet for authorized details.`,
-          href: `/team/timesheets/${input.employeeId}/${input.workDate}`,
-          relatedLabel: `Timesheet, ${formatDate(input.workDate)}`,
-        });
-      }
-    }
-    return success(entryAsWorkLog(entry)!);
+    return saveMockWorkLog(input);
   },
 
   async getWorkLog(id: string) {
@@ -1057,6 +1065,16 @@ const mockTimesheetServiceImpl = {
         fieldErrors: [{ field: 'note', code: 'TRANSITION_NOTE_REQUIRED', message: 'A reason is required.', guidance: 'Explain why this task is being reopened or completed directly.' }],
         focusField: 'note',
       };
+    }
+    if (input.directWork && input.fromStatus === 'pending' && input.toStatus === 'completed' && task.assigneeEmployeeId) {
+      const description = `Completed ${task.title}`;
+      const saved = saveMockWorkLog({
+        employeeId: task.assigneeEmployeeId, workDate: DEMO_TODAY, divisionId: task.divisionId,
+        projectId: task.projectId, taskId: task.id, durationMinutes: task.estimatedMinutes,
+        ...input.directWork, source: 'manual', idempotencyKey: `direct:${input.idempotencyKey}`,
+        workDescription: description, completedWork: description, supportingLink: null, attachmentIds: [],
+      }, true);
+      if (saved.status !== 'success') return saved;
     }
     const stamp = new Date().toISOString();
     if (

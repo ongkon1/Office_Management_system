@@ -23,6 +23,7 @@ const allowed = {
     "listMembers",
     "listTimesheets",
     "getTimesheet",
+    "getTimesheetMonth",
     "addRemark",
     "resolveRemark",
     "listProjects",

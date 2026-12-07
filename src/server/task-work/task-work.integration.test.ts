@@ -90,6 +90,33 @@ it('credits earlier work to its own day and records completion at the actual tim
     expect(today).toMatchObject({ status: 'success', data: { summary: { activeMinutes: beforeToday.data.summary.activeMinutes } } });
 });
 
+describe('direct completion of a Team Lead’s own task', () => {
+    it('records the estimate as actual time and does not duplicate it on retry', async () => {
+        const id = await task('pending', eid(2));
+        await pool.execute('UPDATE tasks SET estimated_minutes=75 WHERE id=?', [id]);
+        const command = move(id, 'pending', 'completed');
+        const app = new TimeApplication(new MysqlTimeRepository(pool), async () => actor('team_lead'), now);
+        const before = await app.day(eid(2), date);
+        if (before.status !== 'success') throw new Error('Expected the Team Lead timesheet to be available');
+
+        const result = await service('team_lead').transition(command);
+        expect(result.status, JSON.stringify(result)).toBe('success');
+        expect(await service('team_lead').transition(command)).toEqual(result);
+        expect(await rows('SELECT id FROM time_entries WHERE task_id=? AND employee_id=?', [id, eid(2)])).toHaveLength(1);
+        expect((await rows('SELECT status,estimated_minutes FROM tasks WHERE id=?', [id]))[0]).toMatchObject({ status: 'completed', estimated_minutes: 75 });
+        expect(await app.day(eid(2), date)).toMatchObject({ status: 'success', data: { summary: { activeMinutes: before.data.summary.activeMinutes + 75 } } });
+    });
+
+    it('keeps the task Pending when the estimate cannot be recorded', async () => {
+        const id = await task('pending', eid(2));
+        await pool.execute('UPDATE tasks SET estimated_minutes=0 WHERE id=?', [id]);
+        const result = await service('team_lead').transition(move(id, 'pending', 'completed'));
+        expect(result).toMatchObject({ status: 'validation_failure', focusField: 'durationMinutes' });
+        expect((await rows('SELECT status FROM tasks WHERE id=?', [id]))[0].status).toBe('pending');
+        expect(await rows('SELECT id FROM time_entries WHERE task_id=?', [id])).toHaveLength(0);
+    });
+});
+
 describe('task deletion', () => {
     const remove = (taskId: string) => ({ taskId, expectedVersion: 1, idempotencyKey: randomUUID() });
 

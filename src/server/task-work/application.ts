@@ -27,7 +27,7 @@ const unavailable = () => ({ status: 'error' as const, code: 'DEPENDENCY_FAILED'
 const stamp = (value: Date | string) => value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 const hash = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 
-/** Workflow state is persisted separately from work duration. No transition calls time.save/refresh. */
+/** Workflow state and work logs are separate records, committed together for direct self-completion. */
 export class TaskWorkApplication {
     constructor(private readonly pool: Pool, readonly resolveActor: ActorResolver, readonly now = () => new Date().toISOString()) {}
     private async transaction<T>(work: (db: PoolConnection, time: MysqlTimeRepository) => Promise<Result<T>>): Promise<Result<T>> {
@@ -71,9 +71,12 @@ export class TaskWorkApplication {
         const parsed = transitionInputSchema.safeParse(input);
         if (!parsed.success) { const issue = parsed.error.issues[0]; return invalid(issue.path.join('.'), issue.message); }
         const command = parsed.data;
-        return this.transaction(async (db, time) => {
-            const changedAt = this.now(); const date = localParts(changedAt, 'Asia/Dhaka').date;
-            const actor = await this.resolveActor(date); if (!actor) return unauthenticated();
+        const changedAt = this.now();
+        const date = localParts(changedAt, 'Asia/Dhaka').date;
+        let actor: ActorPolicyContext | null;
+        try { actor = await this.resolveActor(date); } catch { return unavailable(); }
+        if (!actor) return unauthenticated();
+        const result = await this.transaction(async (db, time) => {
             // Same order as work-log saves: global time guard, then task. Prevents a
             // completion racing between log eligibility validation and insertion.
             await time.lockPeriods();
@@ -82,7 +85,9 @@ export class TaskWorkApplication {
             if (actor.roles.includes('management')) return denied();
             const role: RoleKey | null = scope.lead ? 'team_lead' : actor.roles.includes('super_admin') ? 'super_admin' : scope.activeOwn && actor.roles.some(r => ['employee', 'team_lead', 'hr_manager'].includes(r)) ? 'employee' : null;
             if (!role) return denied();
-            const payload = { taskId: command.taskId, fromStatus: command.fromStatus, toStatus: command.toStatus, note: command.note, expectedVersion: command.expectedVersion };
+            const directOwnCompletion = command.fromStatus === 'pending' && command.toStatus === 'completed' && actor.employeeId === task.assignee_employee_id;
+            if (command.directWork && !directOwnCompletion) return invalid('directWork', 'You can only record time when directly completing your own task.');
+            const payload = { taskId: command.taskId, fromStatus: command.fromStatus, toStatus: command.toStatus, note: command.note, expectedVersion: command.expectedVersion, directWork: command.directWork };
             const replay = await time.replay(actor.userId, 'task.transition', command.idempotencyKey);
             if (replay) return replay.hash === hash(payload) ? replay.result as Result<TaskStatusTransition> : conflict('This retry key was used for a different transition.');
             if (!task.is_active || !task.project_active || !task.accepts_time_entries) return invalid('taskId', 'Choose an active task in an active project.');
@@ -90,6 +95,21 @@ export class TaskWorkApplication {
             if (!canTransition(task.status, command.toStatus, role)) return invalid('toStatus', 'Choose an allowed transition for your task role.', 'TRANSITION_NOT_ALLOWED');
             if (transitionRequiresNote(task.status, command.toStatus) && !command.note) return invalid('note', task.status === 'completed' ? 'Explain why this task is being reopened.' : 'Explain why this pending task is being completed.', 'TRANSITION_NOTE_REQUIRED');
             if (!taskAcceptsTime({ status: 'in_progress', reviewState: task.review_state, assigneeEmployeeId: task.assignee_employee_id })) return invalid('taskId', 'Wait for Team Lead review before starting or completing this task.', 'TASK_AWAITING_REVIEW');
+            if (directOwnCompletion) {
+                const durationMinutes = Number(task.estimated_minutes);
+                if (!Number.isInteger(durationMinutes) || durationMinutes <= 0 || durationMinutes > 1440) {
+                    return invalid('durationMinutes', 'Direct completion needs an estimate between 1 minute and 24 hours. Start the task to enter actual time instead.');
+                }
+                const description = `Completed ${task.title}`;
+                const saved = await new TimeApplication(time, this.resolveActor, this.now).saveDirectCompletionWork(actor, {
+                    employeeId: task.assignee_employee_id, workDate: date, divisionId: task.division_id,
+                    projectId: task.project_id, taskId: task.id, durationMinutes, source: 'manual',
+                    idempotencyKey: randomUUID(), workLocation: command.directWork?.workLocation ?? 'office',
+                    workDescription: description, completedWork: description, supportingLink: null, attachmentIds: [],
+                    overtimeReason: command.directWork?.overtimeReason ?? null, criticalExplanation: command.directWork?.criticalExplanation ?? null,
+                });
+                if (saved.status !== 'success') return saved;
+            }
             const transition: TaskStatusTransition = { id: randomUUID(), taskId: task.id, fromStatus: task.status, toStatus: command.toStatus, actor: { userId: actor.userId, displayName: 'Team member' }, actorRole: role, changedAt, note: command.note, idempotencyKey: command.idempotencyKey };
             await db.execute('INSERT INTO task_status_transitions(id,task_id,from_status,to_status,actor_user_id,changed_at_utc,note,idempotency_key,task_version) VALUES(?,?,?,?,?,?,?,?,?)', [transition.id, task.id, task.status, command.toStatus, actor.userId, new Date(changedAt), command.note, command.idempotencyKey, Number(task.version) + 1]);
             await db.execute('UPDATE tasks SET status=?,completed_at=?,version=version+1 WHERE id=? AND version=?', [command.toStatus, command.toStatus === 'completed' ? new Date(changedAt) : null, task.id, command.expectedVersion]);
@@ -99,6 +119,13 @@ export class TaskWorkApplication {
             if (command.toStatus === 'completed') await this.notify(db, task, date, 'significant_variance', transition.id);
             const result = success(transition); await time.remember(actor.userId, 'task.transition', command.idempotencyKey, hash(payload), result); return result;
         });
+        if (result.status === 'conflict' && result.code === 'PERIOD_LOCKED' && actor.employeeId) {
+            try {
+                return await new TimeApplication(new MysqlTimeRepository(this.pool), this.resolveActor, this.now)
+                    .lockedConflict(actor, actor.employeeId, date);
+            } catch { return unavailable(); }
+        }
+        return result;
     }
     async assign(input: { taskId: string; assigneeEmployeeId: string; expectedVersion: number; idempotencyKey: string }): Promise<Result<{ taskId: string; version: number }>> {
         const parsed = assignmentInputSchema.safeParse(input); if (!parsed.success) { const issue = parsed.error.issues[0]; return invalid(issue.path.join('.'), issue.message); }

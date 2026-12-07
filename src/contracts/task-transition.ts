@@ -5,7 +5,7 @@
  * timestamps describe workflow events and can never be used as active time.
  */
 
-import type { ActorRef, RoleKey, TaskStatus } from './domain';
+import type { ActorRef, RoleKey, TaskStatus, WorkLocation } from './domain';
 import type { IsoDateTime } from './query';
 import type {
   DurationVarianceView,
@@ -34,6 +34,11 @@ export interface TaskTransitionInput {
   readonly idempotencyKey: string;
   /** Version read with the task; required to reject stale board mutations. */
   readonly expectedVersion: number;
+  readonly directWork?: {
+    readonly workLocation: WorkLocation;
+    readonly overtimeReason: string | null;
+    readonly criticalExplanation: string | null;
+  };
 }
 
 export const TASK_TRANSITION_RULES = [

@@ -44,7 +44,7 @@ export class TimeApplication {
             overtimeReason: entries.find((e) => e.overtimeReason?.trim())?.overtimeReason,
             criticalExplanation: entries.find((e) => e.criticalExplanation?.trim())?.criticalExplanation });
     }
-    private async lockedConflict(actor: ActorPolicyContext, employeeId: string, date: string) {
+    async lockedConflict(actor: ActorPolicyContext, employeeId: string, date: string) {
         // Independent audit write survives rollback of the refused mutation.
         await this.repository.audit({ actorUserId: actor.userId, action: 'time.period.locked_conflict', resourceId: employeeId, employeeId, before: null, after: { workDate: date }, reason: 'Verified period refused an ordinary mutation.', correlationId: randomUUID() });
         return conflict('This period is verified and locked.', true);
@@ -102,18 +102,21 @@ export class TimeApplication {
         });
     }
     async summaries(employeeId: string, from: string, to: string): Promise<Result<readonly DailySummary[]>> {
+        return this.mapDays(employeeId, from, to, ({ summary }) => summary);
+    }
+    async mapDays<T>(employeeId: string, from: string, to: string, project: (day: { summary: DailySummary; context: DayContext }) => T, scoped = false): Promise<Result<readonly T[]>> {
         if (!dateSchema.safeParse(from).success || !dateSchema.safeParse(to).success || to < from || daysBetween(from, to) > 366)
             return invalid('dateRange', 'Choose an ordered range of at most 367 days.');
-        const items: DailySummary[] = [];
-        for (let date = from; date <= to; date = addDays(date, 1)) {
+        const items: T[] = [];
+        for (let date = from; ; date = addDays(date, 1)) {
             const result = await this.day(employeeId, date);
-            if (result.status !== 'success')
-                return result;
-            items.push(result.data.summary);
+            if (result.status === 'success') items.push(project(result.data));
+            else if (!(scoped && result.status === 'not_found')) return result;
+            if (date === to) break;
         }
         return success(items);
     }
-    private async prepare(tx: TimeRepository, actor: ActorPolicyContext, raw: WorkLogInput, id?: string, amendment = false, origin: 'manual' | 'imported' = 'manual'): Promise<Result<{
+    private async prepare(tx: TimeRepository, actor: ActorPolicyContext, raw: WorkLogInput, id?: string, amendment = false, origin: 'manual' | 'imported' = 'manual', directCompletion = false): Promise<Result<{
         entry: StoredEntry;
         context: DayContext;
         before: StoredEntry | null;
@@ -135,7 +138,7 @@ export class TimeApplication {
         if (!context)
             return notFound();
         if (!amendment && (locked(context) || before?.state === 'locked'))
-            return this.lockedConflict(actor, input.employeeId, input.workDate);
+            return directCompletion ? conflict('This period is verified and locked.', true) : this.lockedConflict(actor, input.employeeId, input.workDate);
         const division = context.divisions.find((d) => d.id === input.divisionId);
         if (!division || (division.isRestricted && !hasPermission(actor, 'organization.government.view')))
             return notFound();
@@ -147,7 +150,10 @@ export class TimeApplication {
         if (context.entries.some((entry)=>entry.isActive && entry.state!=='draft' && !this.visible(actor,context,entry))) return notFound();
         if (!context.effectiveDivisionIds.includes(input.divisionId) || !context.projects.some(p => p.id === input.projectId) || !context.tasks.some(t => t.id === input.taskId)) return notFound();
         const existing = context.entries.filter(e => e.isActive && e.state !== 'draft' && e.id !== id);
-        const validation = validateWorkLog(input, { ...context, existingWorkLogs: existing.filter(e => !isHistorical(e)).map(toWorkLog), historicalEntries: existing.filter(isHistorical), availableTaskIds: context.tasks.map(t => t.id), isPeriodLocked: false, excludeWorkLogId: id });
+        const tasks = directCompletion
+            ? context.tasks.map(task => task.id === input.taskId && task.status === 'pending' ? { ...task, status: 'in_progress' as const } : task)
+            : context.tasks;
+        const validation = validateWorkLog(input, { ...context, tasks, existingWorkLogs: existing.filter(e => !isHistorical(e)).map(toWorkLog), historicalEntries: existing.filter(isHistorical), availableTaskIds: context.tasks.map(t => t.id), isPeriodLocked: false, excludeWorkLogId: id });
         if (validation.length)
             return { status: 'validation_failure', code: 'VALIDATION_FAILED', message: 'Correct the highlighted fields.', fieldErrors: validation, focusField: validation[0].field };
         for (const attachment of input.attachmentIds)
@@ -158,6 +164,18 @@ export class TimeApplication {
             state: amendment ? 'locked' : 'saved', crossMidnightGroupId: null, policyVersion: context.policy.version, policyId: context.policyId, timezone: context.policy.businessTimezone,
             version: (before?.version ?? 0) + 1, isActive: true, createdAt: before?.createdAt ?? now, updatedAt: now, createdBy: before?.createdBy ?? { userId: actor.userId, displayName: 'Employee' }, updatedBy: { userId: actor.userId, displayName: 'Employee' } };
         return success({ entry, context, before });
+    }
+
+    /** Called inside the authorized direct completion transaction, with the task and period guard already locked. */
+    async saveDirectCompletionWork(actor: ActorPolicyContext, input: WorkLogInput): Promise<Result<StoredEntry>> {
+        if (!(await this.repository.lockEmployee(input.employeeId))) return notFound();
+        const prepared = await this.prepare(this.repository, actor, input, undefined, false, 'manual', true);
+        if (prepared.status !== 'success') return prepared;
+        const { entry } = prepared.data;
+        if (!(await this.repository.saveEntry(entry))) return conflict();
+        await this.refresh(this.repository, entry.employeeId, entry.workDate);
+        await this.record(this.repository, actor, 'time.create', entry.id, null, entry, entry.employeeId);
+        return success(entry);
     }
     /**
      * `BE-0736`, `REQ-INT-008`: a work log from a trusted server-side adapter
