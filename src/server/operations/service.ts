@@ -44,9 +44,12 @@ import {
 } from "@/server/organization/record-codes";
 import { isActiveTaskCategory } from "@/server/organization/task-categories";
 import { activeClientName, isActiveClient } from "@/server/organization/clients";
+import { listedEmployee, listedEmployeeExists } from "@/server/authorization/employee-visibility";
 import { taskDeletionScope } from "@/server/task-work/deletion-policy";
+import { BackendEmployeeViews } from "@/server/employee/application";
 import { isTaskBillingType } from "@/contracts/task-billing";
 import {
+  daysBetween,
   formatDate,
   formatDateRange,
   formatDateWithWeekday,
@@ -281,7 +284,7 @@ export class OperationsService {
       `SELECT d.id,d.name,d.division_id,d.is_active,e.id lead_id,e.employee_code lead_code,e.display_name lead_name,e.job_title lead_title,u.image_url lead_image
        FROM departments d
        LEFT JOIN department_lead_assignments l ON l.department_id=d.id AND l.effective_from<=CURRENT_DATE AND (l.effective_to IS NULL OR l.effective_to>=CURRENT_DATE)
-       LEFT JOIN employees e ON e.id=l.lead_employee_id LEFT JOIN users u ON u.id=e.user_id
+       LEFT JOIN employees e ON e.id=l.lead_employee_id AND ${listedEmployee('e')} LEFT JOIN users u ON u.id=e.user_id
        WHERE d.division_id=? AND d.is_active=TRUE ORDER BY d.name`,
       [divisionId],
     );
@@ -342,7 +345,7 @@ export class OperationsService {
   }
   private async assignments(employeeId: string): Promise<HrAssignmentView[]> {
     const rows = await this.rows(
-      `SELECT a.*,d.id division_id,d.name division_name,d.division_key division_code,d.is_government division_restricted,dept.id department_id,dept.name department_name,dept.code department_code,le.id lead_id,le.employee_code lead_employee_code,le.display_name lead_display_name,le.job_title lead_job_title,lu.image_url lead_image_url FROM employee_division_assignments a JOIN divisions d ON d.id=a.division_id LEFT JOIN departments dept ON dept.id=a.department_id LEFT JOIN department_lead_assignments dla ON dla.department_id=dept.id AND dla.effective_from<=CURRENT_DATE AND (dla.effective_to IS NULL OR dla.effective_to>=CURRENT_DATE) LEFT JOIN employees le ON le.id=COALESCE(dla.lead_employee_id,a.lead_employee_id) LEFT JOIN users lu ON lu.id=le.user_id WHERE a.employee_id=? ORDER BY a.effective_from DESC`,
+      `SELECT a.*,d.id division_id,d.name division_name,d.division_key division_code,d.is_government division_restricted,dept.id department_id,dept.name department_name,dept.code department_code,le.id lead_id,le.employee_code lead_employee_code,le.display_name lead_display_name,le.job_title lead_job_title,lu.image_url lead_image_url FROM employee_division_assignments a JOIN divisions d ON d.id=a.division_id LEFT JOIN departments dept ON dept.id=a.department_id LEFT JOIN department_lead_assignments dla ON dla.department_id=dept.id AND dla.effective_from<=CURRENT_DATE AND (dla.effective_to IS NULL OR dla.effective_to>=CURRENT_DATE) LEFT JOIN employees le ON le.id=COALESCE(dla.lead_employee_id,a.lead_employee_id) AND ${listedEmployee('le')} LEFT JOIN users lu ON lu.id=le.user_id WHERE a.employee_id=? ORDER BY a.effective_from DESC`,
       [employeeId],
     );
     const now = today();
@@ -722,7 +725,7 @@ export class OperationsService {
     if (summary.status !== "success")
       return summary as Result<HrPeriodWorkspaceView>;
     const days = await this.rows(
-      "SELECT ds.*,e.display_name,e.employee_code,e.job_title,u.image_url FROM daily_summaries ds JOIN employees e ON e.id=ds.employee_id JOIN users u ON u.id=e.user_id WHERE ds.work_date BETWEEN ? AND ? ORDER BY e.display_name,ds.work_date",
+      `SELECT ds.*,e.display_name,e.employee_code,e.job_title,u.image_url FROM daily_summaries ds JOIN employees e ON e.id=ds.employee_id JOIN users u ON u.id=e.user_id WHERE ${listedEmployee('e')} AND ds.work_date BETWEEN ? AND ? ORDER BY e.display_name,ds.work_date`,
       [date(p.start_date), date(p.end_date)],
     );
     const grouped = new Map<string, Row[]>();
@@ -851,7 +854,7 @@ export class OperationsService {
     if (employees.status !== "success") return employees;
     const month = today().slice(0, 7),
       sums = await this.rows(
-        "SELECT * FROM daily_summaries WHERE work_date BETWEEN ? AND ?",
+        `SELECT ds.* FROM daily_summaries ds WHERE ds.work_date BETWEEN ? AND ? AND ${listedEmployeeExists('ds.employee_id')}`,
         [`${month}-01`, `${month}-31`],
       );
     const divisions = await this.rows(
@@ -935,7 +938,7 @@ export class OperationsService {
     const timesheets = await this.listTimesheets(userId);
     const departments = await this.rows(
       `SELECT dept.id,dept.name,dept.division_id,d.name division_name,d.is_government,dla.effective_from,
-       (SELECT COUNT(*) FROM employee_division_assignments ea WHERE ea.department_id=dept.id AND ea.is_active=TRUE AND ea.effective_from<=CURRENT_DATE AND (ea.effective_to IS NULL OR ea.effective_to>=CURRENT_DATE)) member_count
+       (SELECT COUNT(*) FROM employee_division_assignments ea WHERE ea.department_id=dept.id AND ea.is_active=TRUE AND ${listedEmployeeExists('ea.employee_id')} AND ea.effective_from<=CURRENT_DATE AND (ea.effective_to IS NULL OR ea.effective_to>=CURRENT_DATE)) member_count
        FROM department_lead_assignments dla JOIN departments dept ON dept.id=dla.department_id JOIN divisions d ON d.id=dept.division_id
        WHERE dla.lead_employee_id=? AND dla.effective_from<=CURRENT_DATE AND (dla.effective_to IS NULL OR dla.effective_to>=CURRENT_DATE)`,
       [actor.employeeId ?? ""],
@@ -1167,9 +1170,9 @@ export class OperationsService {
     if (!ids.length) return [];
     return this.rows(
       `SELECT p.*,d.name division_name,d.division_key division_code,d.is_government division_restricted,e.id manager_id,e.employee_code manager_employee_code,e.display_name manager_display_name,e.job_title manager_job_title,u.image_url manager_image_url,
-        (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id=p.id AND pm.is_active=TRUE AND pm.effective_from<=CURRENT_DATE AND (pm.effective_to IS NULL OR pm.effective_to>=CURRENT_DATE)) member_count,
+        (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id=p.id AND pm.is_active=TRUE AND ${listedEmployeeExists('pm.employee_id')} AND pm.effective_from<=CURRENT_DATE AND (pm.effective_to IS NULL OR pm.effective_to>=CURRENT_DATE)) member_count,
         (SELECT COALESCE(SUM(te.active_minutes),0) FROM time_entries te WHERE te.project_id=p.id AND te.is_active=TRUE AND te.status<>'draft') actual_minutes
-       FROM projects p JOIN divisions d ON d.id=p.division_id JOIN employees e ON e.id=p.manager_employee_id JOIN users u ON u.id=e.user_id
+       FROM projects p JOIN divisions d ON d.id=p.division_id LEFT JOIN employees e ON e.id=p.manager_employee_id AND ${listedEmployee('e')} LEFT JOIN users u ON u.id=e.user_id
        WHERE p.id IN (${ids.map(() => "?").join(",")}) ORDER BY p.name`,
       [...ids],
     );
@@ -1181,7 +1184,7 @@ export class OperationsService {
     const rows = await this.rows(
       `SELECT pm.project_id,e.id,e.employee_code,e.display_name,e.job_title,u.image_url
        FROM project_members pm JOIN employees e ON e.id=pm.employee_id JOIN users u ON u.id=e.user_id
-       WHERE pm.project_id IN (${ids.map(() => "?").join(",")}) AND pm.is_active=TRUE
+       WHERE pm.project_id IN (${ids.map(() => "?").join(",")}) AND pm.is_active=TRUE AND ${listedEmployee('e')}
          AND pm.effective_from<=? AND (pm.effective_to IS NULL OR pm.effective_to>=?)
        ORDER BY e.display_name`,
       [...ids, today(), today()],
@@ -1196,7 +1199,7 @@ export class OperationsService {
   private async projectActivity(id: string): Promise<ProjectActivityView[]> {
     const rows = await this.rows(
       `SELECT a.event_id,a.action,a.after_protected,a.occurred_at,u.name actor_name FROM audit_events a
-       LEFT JOIN users u ON u.id=a.actor_user_id WHERE a.resource_type='project' AND a.resource_id=?
+       LEFT JOIN users u ON u.id=a.actor_user_id AND u.status<>'inactive' WHERE a.resource_type='project' AND a.resource_id=?
        ORDER BY a.occurred_at DESC,a.sequence_id DESC LIMIT 50`,
       [id],
     );
@@ -1226,7 +1229,7 @@ export class OperationsService {
       name: String(r.name),
       code: String(r.project_code),
       division: division(r),
-      manager: employee(r, "manager_"),
+      manager: r.manager_id ? employee(r, "manager_") : { id: "", employeeCode: "", fullName: "Unassigned", designation: null, avatarUrl: null },
       memberCount: Number(r.member_count),
       client: r.client_name ? String(r.client_name) : null,
       startDateLabel: r.start_date ? formatDate(date(r.start_date)) : "Not recorded",
@@ -1479,7 +1482,7 @@ export class OperationsService {
       : `t.project_id IN (${projectIds.map(() => "?").join(",") || "''"})`;
     const scopeValues = hasLeadCapability && !isSuperAdministrator ? [...assigneeIds, ...projectIds] : projectIds;
     const rows = await this.rows(
-      `SELECT t.*,tc.name category_name,c.name client_name,p.name project_name,p.project_code,p.division_id,d.name division_name,d.division_key division_code,d.is_government division_restricted,e.id assignee_id,e.employee_code assignee_employee_code,e.display_name assignee_display_name,e.job_title assignee_job_title,u.image_url assignee_image_url,(SELECT COALESCE(SUM(te.active_minutes),0) FROM time_entries te WHERE te.task_id=t.id AND te.is_active=TRUE AND te.status<>'draft') actual_minutes FROM tasks t LEFT JOIN task_categories tc ON tc.id=t.category_id LEFT JOIN clients c ON c.id=t.client_id JOIN projects p ON p.id=t.project_id JOIN divisions d ON d.id=p.division_id LEFT JOIN employees e ON e.id=t.assignee_employee_id LEFT JOIN users u ON u.id=e.user_id WHERE t.is_active=TRUE AND (${scope}) ${id ? "AND t.id=?" : ""} ORDER BY t.due_date,t.title`,
+      `SELECT t.*,tc.name category_name,c.name client_name,p.name project_name,p.project_code,p.division_id,d.name division_name,d.division_key division_code,d.is_government division_restricted,e.id assignee_id,e.employee_code assignee_employee_code,e.display_name assignee_display_name,e.job_title assignee_job_title,u.image_url assignee_image_url,(SELECT COALESCE(SUM(te.active_minutes),0) FROM time_entries te WHERE te.task_id=t.id AND te.is_active=TRUE AND te.status<>'draft') actual_minutes FROM tasks t LEFT JOIN task_categories tc ON tc.id=t.category_id LEFT JOIN clients c ON c.id=t.client_id JOIN projects p ON p.id=t.project_id JOIN divisions d ON d.id=p.division_id LEFT JOIN employees e ON e.id=t.assignee_employee_id AND ${listedEmployee('e')} LEFT JOIN users u ON u.id=e.user_id WHERE t.is_active=TRUE AND (${scope}) ${id ? "AND t.id=?" : ""} ORDER BY t.due_date,t.title`,
       [...scopeValues, ...(id ? [id] : [])],
     );
     const government = hasPermission(a, "organization.government.view");
@@ -1508,7 +1511,7 @@ export class OperationsService {
       this.rows(
         `SELECT e.id,e.employee_code,e.display_name,e.job_title,u.image_url
          FROM task_members tm JOIN employees e ON e.id=tm.employee_id JOIN users u ON u.id=e.user_id
-         WHERE tm.task_id=? ORDER BY e.display_name`,
+         WHERE tm.task_id=? AND ${listedEmployee('e')} ORDER BY e.display_name`,
         [id],
       ),
     ]);
@@ -1861,7 +1864,7 @@ export class OperationsService {
     const a = await this.lead(userId);
     if (!a) return denied();
     const rows = await this.rows(
-      `SELECT ev.*,ep.label period_label,ep.end_date,e.id employee_id,e.employee_code,e.display_name,e.job_title,u.image_url FROM evaluations ev JOIN evaluation_periods ep ON ep.id=ev.period_id JOIN employees e ON e.id=ev.employee_id JOIN users u ON u.id=e.user_id WHERE ev.reviewer_employee_id=? ORDER BY ep.end_date DESC`,
+      `SELECT ev.*,ep.label period_label,ep.end_date,e.id employee_id,e.employee_code,e.display_name,e.job_title,u.image_url FROM evaluations ev JOIN evaluation_periods ep ON ep.id=ev.period_id JOIN employees e ON e.id=ev.employee_id JOIN users u ON u.id=e.user_id WHERE ev.reviewer_employee_id=? AND ${listedEmployee('e')} ORDER BY ep.end_date DESC`,
       [a.employeeId ?? ""],
     );
     return success(
@@ -1962,10 +1965,7 @@ export class OperationsService {
     const week = sums.filter(
       (r) => date(r.work_date) >= weekFrom && date(r.work_date) <= on,
     );
-    const tasks = await this.rows(
-      `SELECT t.id,t.title,t.status,t.priority,t.due_date,t.estimated_minutes,p.id project_id,p.name project_name,p.project_code,p.division_id,d.name division_name,d.division_key division_code,d.is_government division_restricted,COALESCE((SELECT SUM(te.active_minutes) FROM time_entries te WHERE te.task_id=t.id AND te.is_active=TRUE AND te.status<>'draft'),0) actual_minutes FROM tasks t JOIN projects p ON p.id=t.project_id JOIN divisions d ON d.id=p.division_id WHERE t.assignee_employee_id=? AND t.is_active=TRUE ORDER BY t.due_date`,
-      [a.employeeId],
-    );
+    const tasks = await new BackendEmployeeViews(this.pool, this.token).listDashboardTasks(a, on);
     const summary = day.data.summary;
     return success({
       today: {
@@ -1999,22 +1999,19 @@ export class OperationsService {
         criticalExplanation: summary.criticalExplanation,
       },
       todaysDivisions: day.data.divisionContributions,
-      activeTasks: [],
+      activeTasks: tasks,
       upcomingDeadlines: tasks
-        .filter((r) => r.due_date && r.status !== "completed")
-        .slice(0, 5)
-        .map((r) => ({
-          taskId: String(r.id),
-          title: String(r.title),
-          dueDate: date(r.due_date),
-          dueDateLabel: formatDate(date(r.due_date)),
-          daysRemaining: Math.round(
-            (new Date(date(r.due_date)).getTime() - new Date(on).getTime()) /
-              86400000,
-          ),
-          isOverdue: date(r.due_date) < on,
-          href: `/tasks/${String(r.id)}`,
-        })),
+        .flatMap((task) => task.dueDate && task.dueDateLabel ? [{
+          taskId: task.id,
+          title: task.title,
+          dueDate: task.dueDate,
+          dueDateLabel: task.dueDateLabel,
+          daysRemaining: daysBetween(on, task.dueDate),
+          isOverdue: task.isOverdue,
+          href: task.href,
+        }] : [])
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+        .slice(0, 5),
       weekly: periodTotals("This week", week),
       monthly: periodTotals(formatMonth(month), sums),
       missingDates: sums
@@ -2068,7 +2065,7 @@ export class OperationsService {
       timesheetPeriodId: x.id,
     }));
     const sums = await this.rows(
-      "SELECT ds.*,e.display_name,e.employee_code,e.job_title,u.image_url FROM daily_summaries ds JOIN employees e ON e.id=ds.employee_id JOIN users u ON u.id=e.user_id WHERE ds.work_date BETWEEN ? AND ?",
+      `SELECT ds.*,e.display_name,e.employee_code,e.job_title,u.image_url FROM daily_summaries ds JOIN employees e ON e.id=ds.employee_id JOIN users u ON u.id=e.user_id WHERE ${listedEmployee('e')} AND ds.work_date BETWEEN ? AND ?`,
       [p.startDate, p.endDate],
     );
     const active = sums.reduce((n, r) => n + Number(r.active_minutes), 0);

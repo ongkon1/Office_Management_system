@@ -34,6 +34,7 @@ import {
 import { DEMO_TODAY, PROJECTS } from '@/fixtures';
 import {
   DEMO_ACCOUNTS,
+  listDemoAccounts,
   DIVISIONS,
   findAccountByUserId,
 } from './accounts';
@@ -77,7 +78,7 @@ function account(userId: string) {
 }
 
 function employeeAccount(employeeId: string) {
-  return DEMO_ACCOUNTS.find((item) => item.employeeId === employeeId);
+  return listDemoAccounts().find((item) => item.employeeId === employeeId);
 }
 
 function employeeRef(employeeId: string) {
@@ -106,9 +107,10 @@ function scopedEmployees(userId: string): readonly string[] {
   const viewer = account(userId);
   if (!viewer) return [];
   const leadScopes = departmentLeadScopes(viewer.employeeId);
-  return leadScopes.length > 0
+  const employees = leadScopes.length > 0
     ? departmentLeadEmployeeIds(viewer.employeeId)
     : viewer.scopedEmployeeIds;
+  return employees.filter(id => employeeAccount(id)?.status !== 'inactive');
 }
 
 /**

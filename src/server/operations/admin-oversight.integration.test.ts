@@ -4,6 +4,9 @@ import { MysqlAuthenticationStore } from '@/server/authentication/mysql-store';
 import { BackendUserRoleAdmin } from '@/server/admin/user-role-views';
 import { CRM, CRM_TASK, EMPLOYEE, GOVERNMENT, GOV_PORTAL, GOV_TASK, POWERINAI, USER, data, phase7Database } from '@/server/test/phase7-fixture';
 import { createOperationsService } from './composition';
+import { createReportingServices } from '@/server/reporting/composition';
+import { reportFilters } from '@/server/reporting/filters';
+import { getTaskReport } from '@/server/reporting/task-report';
 import { randomUUID } from 'node:crypto';
 import { hashPassword, secretHash, verifyPassword } from '@/server/security/crypto';
 
@@ -106,5 +109,34 @@ describe('Super Administrator oversight', () => {
     expect(audit[0].actor_user_id).toBe(USER(1));
     expect(JSON.stringify(audit[0])).not.toContain(password);
     expect(JSON.stringify(audit[0])).not.toContain(account!.passwordHash);
+  });
+
+  it('keeps archived employees out of team views, report data and filters while retaining records', async () => {
+    const target = EMPLOYEE(3);
+    const admin = new BackendUserRoleAdmin(env.pool, tokens[USER(1)]);
+    const team = createOperationsService(env.pool, tokens[USER(2)]);
+    const { reports } = createReportingServices(env.pool, tokens[USER(1)]);
+    const filter = { dateRange: { from: '2026-09-02', to: '2026-09-02' }, employeeIds: [target] };
+    const original = data(await reports.run('employee-hours', filter, true));
+    expect(original.activeMinutes).toBeGreaterThan(0);
+    expect(data(await team.listMembers(USER(2))).some(row => row.employee.id === target)).toBe(true);
+    expect(data(await getTaskReport(reports, filter.dateRange)).assignees.some(option => option.id === target)).toBe(true);
+
+    data(await admin.deactivateUser(USER(1), USER(3), 'Employee left the organization.'));
+
+    expect(data(await admin.listArchivedUsers(USER(1))).some(row => row.userId === USER(3))).toBe(true);
+    expect(data(await admin.listUsers(USER(1))).some(row => row.userId === USER(3))).toBe(false);
+    expect(data(await team.listMembers(USER(2))).some(row => row.employee.id === target)).toBe(false);
+    expect(data(await team.listTimesheets(USER(2))).some(row => row.employee.id === target)).toBe(false);
+    expect((await team.getTimesheetMonth(USER(2), target, '2026-09')).status).toBe('not_found');
+    expect((await team.getTimesheet(USER(2), target, '2026-09-02')).status).toBe('not_found');
+    expect(data(await reports.run('employee-hours', filter, true))).toMatchObject({ totalItems: 0, activeMinutes: 0 });
+    expect((await reportFilters(reports)).find(item => item.kind === 'employee')?.options.some(option => option.value === target)).toBe(false);
+    expect(data(await getTaskReport(reports, filter.dateRange))).toMatchObject({ rows: [], assignees: [] });
+    expect(data(await admin.getDivision(USER(1), POWERINAI)).members.some(row => row.employee.id === target)).toBe(false);
+    const organization = createOperationsService(env.pool, tokens[USER(1)]);
+    expect(data(await organization.getProject(USER(1), CRM)).members.some(row => row.id === target)).toBe(false);
+    expect(data(await organization.getTask(USER(1), CRM_TASK)).assignee).toBeNull();
+    expect(await env.rows('SELECT id FROM time_entries WHERE employee_id=?', [target])).not.toHaveLength(0);
   });
 });

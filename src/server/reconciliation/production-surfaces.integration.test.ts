@@ -133,4 +133,50 @@ describe('BE-0905 production-surface reconciliation', () => {
       value: { amount: '8400.00', currency: 'BDT' },
     });
   });
+
+  it('shows assigned active tasks and their saved hours on the employee dashboard', async () => {
+    if (!pool) throw new Error('Test database was not initialized.');
+    const ownInProgress = '81000000-0000-4000-8000-000000000001';
+    const restricted = '81000000-0000-4000-8000-000000000002';
+    const pending = randomUUID();
+    const rejected = randomUUID();
+    const completed = randomUUID();
+    const archived = randomUUID();
+    const colleague = randomUUID();
+    for (const [id, status, assignee, active] of [
+      [pending, 'pending', EMPLOYEE_ID, true],
+      [rejected, 'pending', EMPLOYEE_ID, true],
+      [completed, 'completed', EMPLOYEE_ID, true],
+      [archived, 'in_progress', EMPLOYEE_ID, false],
+      [colleague, 'in_progress', LEAD_ID, true],
+    ] as const) {
+      await pool.execute(`INSERT INTO tasks (id,project_id,division_id,title,status,assignee_employee_id,creator_employee_id,creator_role,review_state,estimated_minutes,due_date,is_active)
+        SELECT ?,project_id,division_id,'Dashboard regression task',?,?,creator_employee_id,'team_lead','not_required',45,'2026-09-09',?
+        FROM tasks WHERE id=?`, [id, status, assignee, active, ownInProgress]);
+    }
+    await pool.execute(`UPDATE tasks SET creator_role='employee',review_state='rejected',reviewer_employee_id=?,reviewed_at=UTC_TIMESTAMP(6),review_note='Returned' WHERE id=?`, [LEAD_ID, rejected]);
+    const operations = createOperationsService(pool, sessionToken);
+    const dashboard = data(await operations.getEmployeeDashboard(USER_ID, WORK_DATE));
+    expect(dashboard.activeTasks[0]).toMatchObject({
+      id: ownInProgress, title: 'Implement dashboard', status: 'in_progress',
+      actual: { minutes: 180 }, estimated: { minutes: 1200 }, href: `/tasks/${ownInProgress}`,
+    });
+    expect(dashboard.activeTasks.map(task => task.id)).toContain(pending);
+    for (const id of [completed, rejected, archived, colleague]) {
+      expect(dashboard.activeTasks.map(task => task.id)).not.toContain(id);
+      expect(dashboard.upcomingDeadlines.map(task => task.taskId)).not.toContain(id);
+    }
+    expect(dashboard.upcomingDeadlines[0]).toMatchObject({ taskId: pending, daysRemaining: 7 });
+    expect(dashboard.activeTasks.map(task => task.id)).toContain(restricted);
+
+    await pool.execute('DELETE FROM user_roles WHERE user_id=? AND role_id=?', [USER_ID, SUPER_ADMIN_ROLE_ID]);
+    try {
+      const ordinaryDashboard = data(await operations.getEmployeeDashboard(USER_ID, WORK_DATE));
+      expect(ordinaryDashboard.activeTasks.map(task => task.id)).toContain(ownInProgress);
+      expect(ordinaryDashboard.activeTasks.map(task => task.id)).not.toContain(restricted);
+      expect(ordinaryDashboard.upcomingDeadlines.map(task => task.taskId)).not.toContain(restricted);
+    } finally {
+      await pool.execute('INSERT INTO user_roles(id,user_id,role_id,effective_from) VALUES(?,?,?,?)', [randomUUID(), USER_ID, SUPER_ADMIN_ROLE_ID, '2026-01-01']);
+    }
+  });
 });

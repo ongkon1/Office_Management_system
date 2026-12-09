@@ -49,7 +49,7 @@ export class BackendTimesheetService implements TimesheetService {
             if (person)
                 people.set(id, person);
         }
-        const ref = (id: string) => people.get(id)!;
+        const ref = (id: string) => people.get(id) ?? { id: '', fullName: 'Former employee', employeeCode: '', designation: null, avatarUrl: null };
         return success({ employee: ref(input.employeeId), date: s.workDate, dateLabel: formatDateWithWeekday(s.workDate), summary: { date: s.workDate, dateLabel: formatDateWithWeekday(s.workDate), active: toDurationView(s.activeMinutes), break: toDurationView(s.breakMinutes), total: toDurationView(s.totalMinutes), requiredActive: toDurationView(s.requiredActiveMinutes), remainingActive: toDurationView(s.remainingActiveMinutes), scheduleProgressPercent: s.requiredTotalMinutes ? Math.min(100, Math.round(s.totalMinutes * 100 / s.requiredTotalMinutes)) : s.totalMinutes ? 100 : 0, status: toDayStatusView(s.status), attendance: s.attendance, isLocked: s.isLocked, overtimeReason: s.overtimeReason, criticalExplanation: s.criticalExplanation },
             entries: c.entries.map((e) => {
                 const d = c.divisions.find((division) => division.id === e.divisionId)!;

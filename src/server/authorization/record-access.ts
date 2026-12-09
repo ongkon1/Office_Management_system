@@ -221,7 +221,12 @@ export type MessageScopeType = 'division' | 'project' | 'direct' | 'task_comment
  */
 export async function messageScopeReach(db: Executor, actor: ActorPolicyContext, scopeType: MessageScopeType, scopeId: string, date: string): Promise<{ readonly moderate: boolean } | null> {
   if (scopeType === 'direct') {
-    const pair = await first(db, 'SELECT user_low,user_high FROM direct_conversations WHERE id=?', [scopeId]);
+    const pair = await first(db, `SELECT c.user_low,c.user_high FROM direct_conversations c
+      JOIN users low_user ON low_user.id=c.user_low AND low_user.status<>'inactive'
+      JOIN users high_user ON high_user.id=c.user_high AND high_user.status<>'inactive'
+      JOIN employees low_employee ON low_employee.user_id=low_user.id AND low_employee.status='active'
+      JOIN employees high_employee ON high_employee.user_id=high_user.id AND high_employee.status='active'
+      WHERE c.id=?`, [scopeId]);
     return pair && (pair.user_low === actor.userId || pair.user_high === actor.userId) ? { moderate: true } : null;
   }
   if (scopeType === 'division') {

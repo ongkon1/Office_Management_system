@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { randomUUID } from 'node:crypto';
+import { listedEmployee, listedEmployeeExists } from '@/server/authorization/employee-visibility';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 
 import type { IsoDate } from '@/contracts/domain';
@@ -122,7 +123,7 @@ interface PeriodRow extends RowDataPacket {
 const DEPARTMENT_SELECT = `SELECT d.id,d.division_id,d.name,d.code,d.description,d.is_active,d.deactivation_reason,d.version,
     v.name AS division_name,v.division_key,v.is_government,
     (SELECT COUNT(*) FROM employee_division_assignments a WHERE a.department_id=d.id) AS placements,
-    (SELECT COUNT(*) FROM employee_division_assignments a WHERE a.department_id=d.id AND a.is_active=TRUE
+    (SELECT COUNT(*) FROM employee_division_assignments a WHERE a.department_id=d.id AND a.is_active=TRUE AND ${listedEmployeeExists('a.employee_id')}
        AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?)) AS active_members,
     (SELECT COUNT(*) FROM department_lead_assignments l WHERE l.department_id=d.id) AS appointments
   FROM departments d JOIN divisions v ON v.id=d.division_id`;
@@ -332,7 +333,7 @@ export class BackendDepartmentAdministration implements DepartmentAdministration
       `SELECT l.id,l.department_id,l.lead_employee_id,l.effective_from,l.effective_to,l.reason,
               e.employee_code,e.display_name,e.job_title,u.image_url
        FROM department_lead_assignments l
-       JOIN employees e ON e.id=l.lead_employee_id
+       JOIN employees e ON e.id=l.lead_employee_id AND ${listedEmployee('e')}
        JOIN users u ON u.id=e.user_id
        WHERE l.department_id IN (${placeholders})
        ORDER BY l.department_id, l.effective_from DESC`,
@@ -517,7 +518,7 @@ export class BackendDepartmentAdministration implements DepartmentAdministration
        JOIN divisions v ON v.id=a.division_id
        JOIN employees e ON e.id=a.employee_id
        JOIN users u ON u.id=e.user_id
-       WHERE a.department_id = ?
+       WHERE a.department_id = ? AND ${listedEmployee('e')}
        ORDER BY is_effective DESC, e.display_name`,
       [onDate, onDate, departmentId],
     );
@@ -586,7 +587,7 @@ export class BackendDepartmentAdministration implements DepartmentAdministration
     })[]>(
       `SELECT a.employee_id,MIN(a.id) AS assignment_id,e.employee_code,e.display_name,e.job_title,u.image_url
        FROM employee_division_assignments a
-       JOIN employees e ON e.id=a.employee_id AND e.status='active'
+       JOIN employees e ON e.id=a.employee_id AND ${listedEmployee('e')}
        JOIN users u ON u.id=e.user_id AND u.status='active'
        WHERE a.division_id = ? AND a.is_active = TRUE
          AND a.effective_from <= ? AND (a.effective_to IS NULL OR a.effective_to >= ?)

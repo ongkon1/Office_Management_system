@@ -1,3 +1,4 @@
+import { listedEmployee, listedEmployeeExists } from '@/server/authorization/employee-visibility';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { z } from 'zod';
 import type { SearchEntityKind, SearchOptions, SearchResultView, SearchResultsView } from '@/contracts/workspace';
@@ -158,7 +159,7 @@ export class SearchApplication {
         return { title: String(row.title), subtitle: `Task · ${row.project_code}`, text: String(row.description ?? ''), href: `/tasks/${id}` };
       }
       case 'timesheet': {
-        const row = await one('SELECT s.employee_id,s.work_date,s.classification,e.display_name FROM daily_summaries s JOIN employees e ON e.id=s.employee_id WHERE s.id=?');
+        const row = await one(`SELECT s.employee_id,s.work_date,s.classification,e.display_name FROM daily_summaries s JOIN employees e ON e.id=s.employee_id WHERE s.id=? AND ${listedEmployee('e')}`);
         if (!row) return null;
         const workDate = row.work_date instanceof Date ? row.work_date.toISOString().slice(0, 10) : String(row.work_date).slice(0, 10);
         if (!(await employeeReach(this.pool, actor, String(row.employee_id), { date: workDate }))) return null;
@@ -167,7 +168,7 @@ export class SearchApplication {
           href: own ? `/timesheets/${workDate}` : `/team/timesheets/${row.employee_id}/${workDate}` };
       }
       case 'remark': {
-        const row = await one('SELECT message FROM general_remarks WHERE id=?');
+        const row = await one(`SELECT message FROM general_remarks WHERE id=? AND ${listedEmployeeExists('general_remarks.employee_id')}`);
         if (!row || !(await canOpenRelated(this.pool, actor, { type: 'remark', id }, today))) return null;
         return { title: 'General remark', subtitle: 'Remark', text: String(row.message), href: `/remarks/${id}` };
       }

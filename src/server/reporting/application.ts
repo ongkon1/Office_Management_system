@@ -7,6 +7,7 @@ import { describeDayStatus, ATTENDANCE_LABEL, REQUEST_STATE_LABEL, REMARK_STATE_
 import { localParts } from '@/lib/calculation/instants';
 import { costOfRatedMinutes, storedMoney, subtractMoney, sumMoney } from '@/lib/money';
 import { hasPermission, indistinguishableNotFound, type ActorPolicyContext } from '@/server/authorization/policy';
+import { listedEmployee } from '@/server/authorization/employee-visibility';
 import { reachesEmployee } from '@/server/organization/department-authority';
 import { TimeApplication } from '@/server/time/application';
 import { HrRepository, date } from '@/server/hr/repository';
@@ -108,7 +109,7 @@ export class ReportApplication {
     async collect(repo: HrRepository, q: ReportQuery): Promise<Result<ReportDay[]>> {
         const days: ReportDay[] = [];
         const { from, to } = q.dateRange!;
-        const employees = await repo.rows('SELECT id,display_name,employment_type,hire_date FROM employees ORDER BY id');
+        const employees = await repo.rows(`SELECT e.id,e.display_name,e.employment_type,e.hire_date FROM employees e WHERE ${listedEmployee('e')} ORDER BY e.id`);
         const time = new TimeApplication(repo.time, this.requests.resolveActor, this.requests.now);
         let examined = 0, sourceBytes = 0;
         for (let on = from; on <= to; on = addDays(on, 1)) {

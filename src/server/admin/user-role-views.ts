@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { listedEmployee, listedEmployeeExists } from '@/server/authorization/employee-visibility';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { isDuplicateKeyError, nextRecordCode } from '@/server/organization/record-codes';
@@ -107,11 +108,11 @@ export class BackendUserRoleAdmin implements AdminService {
   async updateBranding(userId:string,logo:BrandLogoAsset|null){const actor=await this.administrator(userId);if(!actor)return denied();if(logo){if(!['image/png','image/jpeg','image/webp'].includes(logo.mediaType))return invalid('logo','Choose a PNG, JPEG, or WebP logo.','Convert the image and try again.');if(!Number.isSafeInteger(logo.sizeBytes)||logo.sizeBytes<=0||logo.sizeBytes>1_048_576)return invalid('logo','The logo must be no larger than 1 MB.','Compress or resize the image.');if(!logo.dataUrl.startsWith(`data:${logo.mediaType};base64,`))return invalid('logo','The selected logo could not be read safely.','Choose the original image file again.');}await this.pool.execute('UPDATE organization_branding SET logo_payload=?,updated_by_user_id=?,version=version+1 WHERE id=1',[logo?JSON.stringify(logo):null,userId]);await this.audit.append({actorUserId:actor.userId,action:'branding.updated',resourceType:'organization_branding',resourceId:null,scope:{},correlationId:randomUUID(),before:'protected',after:logo?{fileName:logo.fileName}:null});return this.getBranding(userId);}
 
   private async divisionViews():Promise<readonly DivisionAdminView[]>{const [rows]=await this.pool.execute<(RowDataPacket&Record<string,unknown>)[]>(`SELECT d.id,d.name,d.division_key,d.description,d.team_lead_employee_id,d.is_active,d.is_government,
-    (SELECT COUNT(*) FROM employee_division_assignments a WHERE a.division_id=d.id AND a.is_active=TRUE AND a.effective_from<=CURRENT_DATE AND (a.effective_to IS NULL OR a.effective_to>=CURRENT_DATE)) assignment_count,
+    (SELECT COUNT(*) FROM employee_division_assignments a WHERE a.division_id=d.id AND a.is_active=TRUE AND ${listedEmployeeExists('a.employee_id')} AND a.effective_from<=CURRENT_DATE AND (a.effective_to IS NULL OR a.effective_to>=CURRENT_DATE)) assignment_count,
     (SELECT COUNT(*) FROM projects p WHERE p.division_id=d.id AND p.is_active=TRUE) project_count,
     (SELECT COUNT(*) FROM tasks t JOIN projects p ON p.id=t.project_id WHERE p.division_id=d.id AND t.is_active=TRUE AND t.status<>'completed') task_count,
     e.id lead_id,e.employee_code lead_code,e.display_name lead_name,e.job_title lead_title,u.image_url lead_image
-    FROM divisions d LEFT JOIN employees e ON e.id=d.team_lead_employee_id LEFT JOIN users u ON u.id=e.user_id ORDER BY d.name`);return rows.map(row=>{const assignments=Number(row.assignment_count),projects=Number(row.project_count),tasks=Number(row.task_count);const blockers=[...(assignments?[`${assignments} active employee assignment(s).`]:[]),...(projects?[`${projects} active project(s).`]:[]),...(tasks?[`${tasks} open task(s).`]:[])];return{id:String(row.id),name:String(row.name),code:String(row.division_key),description:row.description?String(row.description):null,teamLead:row.lead_id?{id:String(row.lead_id),employeeCode:String(row.lead_code),fullName:String(row.lead_name),designation:row.lead_title?String(row.lead_title):null,avatarUrl:row.lead_image?String(row.lead_image):null}:null,isActive:Boolean(row.is_active),isRestricted:Boolean(row.is_government),activeAssignmentCount:assignments,activeProjectCount:projects,openTaskCount:tasks,deactivationBlockers:blockers};});}
+    FROM divisions d LEFT JOIN employees e ON e.id=d.team_lead_employee_id AND ${listedEmployee('e')} LEFT JOIN users u ON u.id=e.user_id ORDER BY d.name`);return rows.map(row=>{const assignments=Number(row.assignment_count),projects=Number(row.project_count),tasks=Number(row.task_count);const blockers=[...(assignments?[`${assignments} active employee assignment(s).`]:[]),...(projects?[`${projects} active project(s).`]:[]),...(tasks?[`${tasks} open task(s).`]:[])];return{id:String(row.id),name:String(row.name),code:String(row.division_key),description:row.description?String(row.description):null,teamLead:row.lead_id?{id:String(row.lead_id),employeeCode:String(row.lead_code),fullName:String(row.lead_name),designation:row.lead_title?String(row.lead_title):null,avatarUrl:row.lead_image?String(row.lead_image):null}:null,isActive:Boolean(row.is_active),isRestricted:Boolean(row.is_government),activeAssignmentCount:assignments,activeProjectCount:projects,openTaskCount:tasks,deactivationBlockers:blockers};});}
   async listDivisions(userId:string){if(!await this.administrator(userId))return denied();return success(await this.divisionViews());}
   /**
    * One division in full, for a Super Administrator: current placements with
@@ -133,9 +134,9 @@ export class BackendUserRoleAdmin implements AdminService {
       ORDER BY e.display_name`,[id]);
     const [projects]=await this.pool.execute<Row[]>(`SELECT p.id,p.project_code,p.name,p.status,m.display_name manager_name,
         (SELECT COUNT(*) FROM tasks t WHERE t.project_id=p.id AND t.is_active=TRUE AND t.status<>'completed') open_tasks
-      FROM projects p LEFT JOIN employees m ON m.id=p.manager_employee_id WHERE p.division_id=? AND p.is_active=TRUE ORDER BY p.name`,[id]);
+      FROM projects p LEFT JOIN employees m ON m.id=p.manager_employee_id AND ${listedEmployee('m')} WHERE p.division_id=? AND p.is_active=TRUE ORDER BY p.name`,[id]);
     const [tasks]=await this.pool.execute<Row[]>(`SELECT t.id,t.title,t.status,t.due_date,p.project_code,a.display_name assignee_name
-      FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN employees a ON a.id=t.assignee_employee_id
+      FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN employees a ON a.id=t.assignee_employee_id AND ${listedEmployee('a')}
       WHERE p.division_id=? AND t.is_active=TRUE AND t.status<>'completed' ORDER BY t.due_date IS NULL,t.due_date,t.title LIMIT 200`,[id]);
     return success({
       division,

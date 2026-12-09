@@ -9,7 +9,7 @@ export async function reportFilters(app:ReportApplication):Promise<readonly Repo
  /* `OH-BE-0306`, `OH-BE-0307`: an option exists only where a visible employee
     is placed, so the option list itself cannot disclose a department or a lead
     the viewer may not see. */
- for(const row of await repo.rows("SELECT id,display_name FROM employees WHERE status='active' ORDER BY display_name,id"))if(await app.employeeVisible(repo,actor,String(row.id),on)){
+ for(const row of await repo.employees())if(await app.employeeVisible(repo,actor,String(row.id),on)){
   employees.push({value:String(row.id),label:String(row.display_name)});
   for(const a of await repo.assignments(String(row.id),on))if(!a.is_government||hasPermission(actor,'organization.government.view')){
    if(a.effective_lead_employee_id)leads.add(String(a.effective_lead_employee_id));

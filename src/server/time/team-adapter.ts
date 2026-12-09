@@ -35,6 +35,8 @@ export class BackendTeamTimesheetService implements TeamTimesheetService {
         const employeeIds = (query.filters?.employeeIds ?? [...reachable]).filter((id) => wide || reachable.has(id));
         const rows: TeamTimesheetRowView[] = [];
         for (const employeeId of employeeIds) {
+            const employee = await this.app.repository.employeeRef(employeeId);
+            if (!employee) continue;
             const summaries = await this.app.summaries(employeeId, range.from, range.to);
             if (summaries.status !== 'success')
                 return summaries;
@@ -45,9 +47,6 @@ export class BackendTeamTimesheetService implements TeamTimesheetService {
                 if (day.status !== 'success')
                     return day;
                 if (query.filters?.divisionIds && !day.data.divisionContributions.some((c) => query.filters!.divisionIds!.includes(c.division.id)))
-                    continue;
-                const employee = await this.app.repository.employeeRef(employeeId);
-                if (!employee)
                     continue;
                 if (query.search?.term && !`${employee.fullName} ${employee.employeeCode}`.toLowerCase().includes(query.search.term.trim().toLowerCase()))
                     continue;

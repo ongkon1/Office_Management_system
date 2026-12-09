@@ -7,6 +7,7 @@ import { daysBetween, formatMoney, formatMoneyCompact } from '@/lib/format';
 import { costOfRatedMinutes } from '@/lib/money';
 import { toDurationView } from '@/lib/status';
 import { hasPermission } from '@/server/authorization/policy';
+import { listedEmployee, listedEmployeeExists } from '@/server/authorization/employee-visibility';
 import { HrRepository, date } from '@/server/hr/repository';
 import { dateSchema, invalid } from '@/server/time/validation';
 import { denied, type RatedLine, type ReportApplication } from './application';
@@ -63,12 +64,13 @@ export async function getTaskReport(app: ReportApplication, raw: unknown): Promi
       LEFT JOIN projects wp ON wp.id=te.project_id
       LEFT JOIN divisions wpd ON wpd.id=wp.division_id
       WHERE te.is_active=TRUE AND te.status<>'draft' AND te.work_date BETWEEN ? AND ?
+      AND ${listedEmployeeExists('te.employee_id')}
       ${canSeeGovernment ? '' : 'AND td.is_government=FALSE AND pd.is_government=FALSE AND wd.is_government=FALSE AND COALESCE(wpd.is_government,FALSE)=FALSE'}`;
     const records = await repo.rows(`SELECT visible.*,e.display_name assignee_name,c.name client_name FROM (
       SELECT DISTINCT t.id,t.title,t.assignee_employee_id,t.client_id,p.id project_id,p.name project_name
       ${source}
     ) visible
-      LEFT JOIN employees e ON e.id=visible.assignee_employee_id AND e.status<>'inactive'
+      LEFT JOIN employees e ON e.id=visible.assignee_employee_id AND ${listedEmployee('e')}
       LEFT JOIN clients c ON c.id=visible.client_id
       ORDER BY visible.title,visible.id`, [from, to]);
     const tasks = records.map(record => ({

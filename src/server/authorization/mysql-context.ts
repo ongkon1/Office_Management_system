@@ -2,6 +2,7 @@ import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { localParts } from '@/lib/calculation/instants';
 import type { DepartmentLeadScope, RoleKey } from '@/contracts/domain';
 import type { ActorPolicyContext } from './policy';
+import { listedEmployeeExists } from './employee-visibility';
 
 interface IdentityRow extends RowDataPacket { user_id:string; employee_id:string|null; role_key:RoleKey|null; permission_key:string|null }
 interface ScopeRow extends RowDataPacket { division_id:string|null; employee_id:string|null; project_id:string|null; team_id:string|null }
@@ -23,7 +24,7 @@ export async function loadActorPolicyContext(pool: Pick<Pool, 'execute'>, userId
   const [scopes] = await pool.execute<ScopeRow[]>(`SELECT a.division_id,a.employee_id,a.project_id,a.team_id FROM (
     SELECT eda.division_id,CASE WHEN eda.lead_employee_id=? THEN eda.employee_id ELSE NULL END employee_id,NULL project_id,eda.team_id
       FROM employee_division_assignments eda WHERE eda.is_active=TRUE AND eda.effective_from<=? AND (eda.effective_to IS NULL OR eda.effective_to>=?)
-      AND (eda.employee_id=? OR eda.lead_employee_id=?)
+      AND (eda.employee_id=? OR eda.lead_employee_id=?) AND ${listedEmployeeExists('eda.employee_id')}
     UNION ALL
     SELECT sg.division_id,NULL,sg.project_id,NULL FROM scoped_grants sg WHERE sg.user_id=? AND sg.effective_from<=? AND (sg.effective_to IS NULL OR sg.effective_to>=?)
   ) a`,[employeeId,localDate,localDate,employeeId,employeeId,userId,localDate,localDate]);
@@ -49,7 +50,7 @@ export async function loadActorPolicyContext(pool: Pick<Pool, 'execute'>, userId
   if(departmentIds.size>0){
     const placeholders=[...departmentIds].map(()=>'?').join(',');
     const [members]=await pool.execute<(RowDataPacket&{employee_id:string})[]>(`SELECT DISTINCT employee_id FROM employee_division_assignments
-      WHERE department_id IN (${placeholders}) AND is_active=TRUE AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)`,[...departmentIds,localDate,localDate]);
+      WHERE department_id IN (${placeholders}) AND is_active=TRUE AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?) AND ${listedEmployeeExists('employee_division_assignments.employee_id')}`,[...departmentIds,localDate,localDate]);
     for(const row of members) employeeIds.add(row.employee_id);
   }
   const roles=[...new Set(identity.map(row=>row.role_key).filter((v):v is RoleKey=>v!==null))];

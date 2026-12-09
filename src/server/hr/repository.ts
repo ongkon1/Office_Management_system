@@ -4,6 +4,7 @@ import type { Result } from '@/contracts/results';
 import type { LeaveRequest, WfhRequest, Evaluation, EvaluationPeriod, EvaluationWeighting } from '@/contracts/domain';
 import { MysqlTimeRepository } from '@/server/time/mysql-repository';
 import type { ActorPolicyContext } from '@/server/authorization/policy';
+import { listedEmployee, listedEmployeeExists } from '@/server/authorization/employee-visibility';
 import { STANDARD_LEAVE_DAYS } from '@/lib/leave-entitlement';
 export type Row = RowDataPacket & Record<string, unknown>;
 export type RequestKind = 'wfh' | 'leave';
@@ -55,10 +56,10 @@ export class HrRepository {
         }
     }
     async employees() {
-        return this.rows("SELECT * FROM employees WHERE status='active'");
+        return this.rows(`SELECT e.* FROM employees e WHERE ${listedEmployee('e')}`);
     }
     async employee(id: string) {
-        return (await this.rows('SELECT * FROM employees WHERE id=?', [id]))[0] ?? null;
+        return (await this.rows(`SELECT e.* FROM employees e WHERE e.id=? AND ${listedEmployee('e')}`, [id]))[0] ?? null;
     }
     /**
      * `OH-BE-0301`, `OH-BE-0304`. Effective assignments with the authority that
@@ -70,7 +71,8 @@ export class HrRepository {
      */
     async assignments(id: string, on: string) {
         return this.rows(`SELECT a.*,d.is_government,
-            COALESCE(dla.lead_employee_id,a.lead_employee_id) AS effective_lead_employee_id,
+            CASE WHEN ${listedEmployeeExists('COALESCE(dla.lead_employee_id,a.lead_employee_id)')}
+              THEN COALESCE(dla.lead_employee_id,a.lead_employee_id) END AS effective_lead_employee_id,
             dla.lead_employee_id IS NOT NULL AS lead_from_department
           FROM employee_division_assignments a
           JOIN divisions d ON d.id=a.division_id
@@ -81,7 +83,7 @@ export class HrRepository {
           [on, on, id, on, on]);
     }
     async requests(kind: RequestKind) {
-        return (await this.rows(`SELECT r.*,e.user_id${kind === 'leave' ? ',lt.type_key' : ''} FROM ${table(kind)} r JOIN employees e ON e.id=r.employee_id ${kind === 'leave' ? 'JOIN leave_types lt ON lt.id=r.leave_type_id' : ''}`)).map(r => this.requestFrom(kind, r));
+        return (await this.rows(`SELECT r.*,e.user_id${kind === 'leave' ? ',lt.type_key' : ''} FROM ${table(kind)} r JOIN employees e ON e.id=r.employee_id ${kind === 'leave' ? 'JOIN leave_types lt ON lt.id=r.leave_type_id' : ''} WHERE ${listedEmployee('e')}`)).map(r => this.requestFrom(kind, r));
     }
     async request(kind: RequestKind, id: string) {
         return (await this.requests(kind)).find(r => r.id === id) ?? null;
@@ -207,7 +209,7 @@ export class HrRepository {
         return (await this.rows('SELECT payload FROM evaluation_periods WHERE payload IS NOT NULL')).map(r => decode<EvaluationPeriod>(r.payload, {} as EvaluationPeriod));
     }
     async evaluations() {
-        return (await this.rows('SELECT payload FROM evaluations WHERE payload IS NOT NULL')).map(r => decode<Evaluation & {
+        return (await this.rows(`SELECT ev.payload FROM evaluations ev WHERE ev.payload IS NOT NULL AND ${listedEmployeeExists('ev.employee_id')}`)).map(r => decode<Evaluation & {
             version: number;
         }>(r.payload, {} as Evaluation & {
             version: number;

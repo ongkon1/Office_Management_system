@@ -65,7 +65,10 @@ export class MessageApplication {
     return guarded(async () => {
       if (!(await this.enabled())) return success({ threads: [], prototypeNote: DISABLED_NOTE, deliveryPhaseLabel: 'Messaging is off' });
       const [scopes] = await this.pool.execute<Row[]>(
-        'SELECT scope_type,scope_id,MAX(created_at) last_at FROM messages GROUP BY scope_type,scope_id ORDER BY last_at DESC LIMIT 200');
+        `SELECT m.scope_type,m.scope_id,MAX(m.created_at) last_at FROM messages m
+         JOIN users u ON u.id=m.sender_user_id AND u.status<>'inactive'
+         JOIN employees e ON e.user_id=u.id AND e.status='active'
+         GROUP BY m.scope_type,m.scope_id ORDER BY last_at DESC LIMIT 200`);
       const threads: MessageThreadView[] = [];
       for (const scope of scopes) {
         const scopeType = String(scope.scope_type) as MessageScopeType;
@@ -74,7 +77,9 @@ export class MessageApplication {
         if (!reach) continue;
         const [messages] = await this.pool.query<Row[]>(
           `SELECT * FROM (SELECT m.id,m.body,m.created_at,m.sender_user_id,m.is_announcement,m.pinned_at,u.name sender_name
-             FROM messages m JOIN users u ON u.id=m.sender_user_id WHERE m.scope_type=? AND m.scope_id=? ORDER BY m.created_at DESC LIMIT 100) recent
+             FROM messages m JOIN users u ON u.id=m.sender_user_id AND u.status<>'inactive'
+             JOIN employees e ON e.user_id=u.id AND e.status='active'
+             WHERE m.scope_type=? AND m.scope_id=? ORDER BY m.created_at DESC LIMIT 100) recent
            ORDER BY created_at`, [scopeType, scopeId]);
         const [read] = await this.pool.execute<Row[]>('SELECT last_read_at FROM message_reads WHERE user_id=? AND scope_type=? AND scope_id=?', [actor.userId, scopeType, scopeId]);
         const lastRead = read[0]?.last_read_at ? new Date(read[0].last_read_at as string | Date).getTime() : 0;

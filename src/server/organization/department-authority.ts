@@ -1,5 +1,6 @@
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 
+import { listedEmployeeExists } from '@/server/authorization/employee-visibility';
 import type { ActorPolicyContext } from '@/server/authorization/policy';
 
 /**
@@ -58,15 +59,15 @@ type Executor = Pick<Pool | PoolConnection, 'execute'>;
  * answered for the business date asked about rather than for today.
  */
 const AUTHORITY_SELECT = `SELECT a.id AS assignment_id,a.employee_id,a.division_id,a.department_id,
-    dla.lead_employee_id AS department_lead_employee_id,
-    a.lead_employee_id AS legacy_lead_employee_id,
+    CASE WHEN ${listedEmployeeExists('dla.lead_employee_id')} THEN dla.lead_employee_id END AS department_lead_employee_id,
+    CASE WHEN ${listedEmployeeExists('a.lead_employee_id')} THEN a.lead_employee_id END AS legacy_lead_employee_id,
     a.is_primary,v.is_government
   FROM employee_division_assignments a
   JOIN divisions v ON v.id=a.division_id
   LEFT JOIN departments d ON d.id=a.department_id AND d.is_active=TRUE
   LEFT JOIN department_lead_assignments dla
     ON dla.department_id=d.id AND dla.effective_from<=? AND (dla.effective_to IS NULL OR dla.effective_to>=?)
-  WHERE a.is_active=TRUE AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?)`;
+  WHERE a.is_active=TRUE AND ${listedEmployeeExists('a.employee_id')} AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?)`;
 
 /** The precedence rule, isolated so it is testable without a database. */
 export function resolveAuthority(row: {

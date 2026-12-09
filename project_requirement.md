@@ -102,6 +102,7 @@ The MVP must include:
 
 - `REQ-RBAC-001`: The system must allow a Super Administrator to create, edit, activate, and deactivate divisions.
 - `REQ-RBAC-002`: The system must allow a Super Administrator to create, update, activate, and deactivate employees and assign them to one or more divisions.
+- An archived employee must appear only in the administrative archive. Operational directories, team and timesheet views, search, report filters, report rows, and report totals must exclude archived employees. Existing work records and audit history must remain stored for retention and traceability.
 - `REQ-RBAC-003`: The system must allow a Super Administrator to assign Team Lead, HR Manager, Finance Manager, management/view-only, and administrative roles.
 - `REQ-RBAC-004`: The system must allow a Super Administrator to manage permissions, holidays, working-hour policies, overtime rules, integrations, and system settings.
 - `REQ-RBAC-005`: The system must give authorized Super Administrators company-wide dashboards, reports, activity logs, and integration administration.
