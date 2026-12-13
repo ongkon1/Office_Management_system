@@ -523,13 +523,13 @@ function TaskForm({
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Project" required error={fieldError('projectId')} helperText={initial ? 'A task stays in its project.' : undefined}>
-          <Select
+          <Select2
             name="projectId"
             value={form.projectId}
             disabled={Boolean(initial)}
             options={projects.map((item) => ({ value: item.id, label: `${item.code} · ${item.name}` }))}
-            placeholder={loading ? 'Loading projects' : 'Choose a project'}
-            onChange={(event) => changeProject(event.target.value)}
+            emptyLabel={loading ? 'Loading projects' : 'Choose a project'}
+            onChange={changeProject}
           />
         </Field>
         {!initial && <TaskCategoryField required value={form.categoryId} onChange={id => set('categoryId', id)} error={fieldError('categoryId')} />}

@@ -41,10 +41,10 @@ describe('Modify B2 authoritative work-log workflows', () => {
         const services = () => createTimeServices(single, session.data.token).timesheets;
         let deadline: ReturnType<typeof setTimeout> | undefined;
         try {
-            const reads = Promise.all(Array.from({ length: 8 }, () => [
+            const reads = Promise.all([...Array.from({ length: 8 }, () => [
                 services().getDay({ employeeId, date }),
                 services().getTaskHistory(taskId),
-            ]).flat());
+            ]).flat(), services().getRange({ employeeId, range: { from: '2026-09-01', to: date } })]);
             const results = await Promise.race([reads, new Promise<never>((_, reject) => {
                 deadline = setTimeout(() => reject(new Error('Time reads waited for a second MySQL connection')), 8_000);
             })]);
@@ -72,6 +72,25 @@ describe('Modify B2 authoritative work-log workflows', () => {
         }
         expect((await service.getRange({ employeeId, range: { from: range.to, to: range.from } })).status).toBe('validation_failure');
         expect((await service.getRange({ employeeId: 'other', range })).status).toBe('not_found');
+    });
+
+    it('keeps recorded self-timesheet days when a selected range starts before the hire date', async () => {
+        await pool.execute('UPDATE employees SET hire_date=? WHERE id=?', ['2026-09-02', employeeId]);
+        try {
+            const service = new BackendTimesheetService(app);
+            const result = await service.getRange({ employeeId, range: { from: '2026-09-01', to: '2026-09-02' } });
+            expect(result).toMatchObject({ status: 'success', data: {
+                days: [{ date: '2026-09-02', active: { minutes: 420 } }], totals: { active: { minutes: 420 } },
+            } });
+        } finally {
+            await pool.execute('UPDATE employees SET hire_date=? WHERE id=?', ['2024-01-01', employeeId]);
+        }
+    });
+
+    it('keeps days covered by a work policy when a selected self-timesheet range crosses its start date', async () => {
+        const service = new BackendTimesheetService(app);
+        const result = await service.getRange({ employeeId, range: { from: '2025-12-31', to: '2026-01-02' } });
+        expect(result).toMatchObject({ status: 'success', data: { days: [{ date: '2026-01-01' }, { date: '2026-01-02' }] } });
     });
 
     it('returns a full Team Lead month with the same scoped totals as the day view', async () => {

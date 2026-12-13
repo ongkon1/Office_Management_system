@@ -17,6 +17,7 @@ export interface TaskReviewRepository {
     leadEmployeeId: string | null;
     divisionIds: readonly string[];
     isTeamLead: boolean;
+    creatorRole: SelfTaskCreatorRole;
   } | null>;
   reviewActorForUser(userId: string): Promise<{
     employeeId: string | null;
@@ -39,6 +40,7 @@ export interface TaskReviewRepository {
     estimatedMinutes: number;
     description: string;
     requiresReview: boolean;
+    creatorRole: SelfTaskCreatorRole;
   }): Promise<string>;
   find(taskId: string): Promise<RaisedTask | null>;
   decideAtomic(input: {
@@ -54,6 +56,8 @@ export interface TaskReviewRepository {
     expectedVersion: number;
   }): Promise<boolean>;
 }
+
+export type SelfTaskCreatorRole = 'employee' | 'team_lead' | 'hr_manager';
 
 export interface TaskReviewEffects {
   audit(input: {
@@ -109,7 +113,7 @@ export class TaskReviewApplicationService {
       return {
         status: 'permission_denied',
         code: 'FORBIDDEN',
-        message: 'Only an active employee or Team Lead can create a task for themselves.',
+        message: 'You need an active employee profile to create a task for yourself.',
       };
     }
 
@@ -129,7 +133,7 @@ export class TaskReviewApplicationService {
       return validation('description', 'DESCRIPTION_TOO_LONG', 'Keep the description under 5,000 characters.', 'Move long supporting material into a document.');
     }
 
-    const requiresReview = !employee.isTeamLead;
+    const requiresReview = employee.creatorRole === 'employee';
     if (requiresReview && !employee.leadEmployeeId) {
       return {
         status: 'conflict',
@@ -179,6 +183,7 @@ export class TaskReviewApplicationService {
       estimatedMinutes: Number(input.estimatedMinutes),
       description,
       requiresReview,
+      creatorRole: employee.creatorRole,
     });
     const reviewState = requiresReview ? 'pending_review' : 'not_required';
     await this.effects.audit({

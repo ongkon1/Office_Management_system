@@ -13,6 +13,7 @@ import { Callout } from '@/components/feedback/alert';
 import { Dialog } from '@/components/feedback/overlay';
 import { Field, FormErrorSummary } from '@/components/forms/field';
 import { Input, Select, Textarea } from '@/components/forms/inputs';
+import { Select2 } from '@/components/forms/select2';
 import { Button } from '@/components/ui/button';
 import { TaskCategoryField } from './task-category-field';
 import { TaskClientField } from './task-client-field';
@@ -193,11 +194,11 @@ export function RaiseTaskButton({ onCreated }: { onCreated: () => void }) {
             <TaskClientField required value={form.clientId} onChange={id => set('clientId', id)} error={errorFor('clientId')} />
             <TaskBillingField value={form.billingType} onChange={value => set('billingType', value)} error={errorFor('billingType')} />
             <Field label="Project" required error={errorFor('projectId')}>
-              <Select
+              <Select2
                 name="projectId"
                 value={form.projectId}
-                placeholder="Select a project"
-                onChange={(event) => set('projectId', event.target.value)}
+                emptyLabel="Select a project"
+                onChange={projectId => set('projectId', projectId)}
                 options={options.projects}
               />
             </Field>

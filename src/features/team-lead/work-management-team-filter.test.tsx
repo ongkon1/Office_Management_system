@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { TeamMemberView, TeamTaskView } from '@/contracts/team-lead';
@@ -104,11 +104,16 @@ it('defaults the task assignee to the creator and saves a selected teammate inst
   const assignee = dialog.getByLabelText(/Assignee/);
   expect(assignee).toHaveValue('emp-lead');
   expect(assignee).toBeDisabled();
-  const project = dialog.getByLabelText(/Project/);
-  await dialog.findByRole('option', { name: /CRM/ });
-  await user.selectOptions(project, 'prj-2');
+  const chooseProject = async (term: string) => {
+    const project = dialog.getByRole('combobox', { name: /^Project/ });
+    fireEvent.mouseDown(project, { button: 0, which: 1 });
+    fireEvent.input(await dialog.findByRole('searchbox'), { target: { value: term } });
+    fireEvent.mouseUp(await dialog.findByRole('option', { name: new RegExp(term) }));
+  };
+  await waitFor(() => expect(dialog.getByRole('combobox', { name: /^Project/ })).toHaveClass('select2-selection'));
+  await chooseProject('Website');
   await waitFor(() => expect(assignee).toHaveValue(''));
-  await user.selectOptions(project, 'prj-1');
+  await chooseProject('CRM');
   expect(assignee).toHaveValue('emp-lead');
   await user.selectOptions(assignee, 'emp-member');
   await user.type(dialog.getByLabelText(/Task title/), 'New task');
@@ -117,5 +122,5 @@ it('defaults the task assignee to the creator and saves a selected teammate inst
   await user.type(dialog.getByLabelText(/Estimate in minutes/), '90');
   await user.click(dialog.getByRole('button', { name: 'Create task' }));
   await waitFor(() => expect(saveTask).toHaveBeenCalledWith('usr-lead',
-    expect.objectContaining({ assigneeEmployeeId: 'emp-member' }), undefined));
+    expect.objectContaining({ projectId: 'prj-1', assigneeEmployeeId: 'emp-member' }), undefined));
 });

@@ -120,11 +120,12 @@ describe('buildNavigation', () => {
       '/team/timesheets',
     ]);
 
-    expect(hrefsFor({ role: 'hr_manager', flags: DEMO_FEATURE_FLAGS, permissions: [] }).slice(0, 6)).toEqual([
+    expect(hrefsFor({ role: 'hr_manager', flags: DEMO_FEATURE_FLAGS, permissions: [] }).slice(0, 7)).toEqual([
       '/hr',
       '/admin/task-categories',
       '/employees',
       '/hr/timesheets',
+      '/tasks',
       '/attendance',
       '/reports',
     ]);

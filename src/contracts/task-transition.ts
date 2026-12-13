@@ -42,9 +42,9 @@ export interface TaskTransitionInput {
 }
 
 export const TASK_TRANSITION_RULES = [
-  { from: 'pending', to: 'in_progress', allowedRoles: ['employee', 'team_lead', 'super_admin'], note: 'optional' },
-  { from: 'in_progress', to: 'completed', allowedRoles: ['employee', 'team_lead', 'super_admin'], note: 'optional' },
-  { from: 'completed', to: 'in_progress', allowedRoles: ['employee', 'team_lead', 'super_admin'], note: 'required' },
+  { from: 'pending', to: 'in_progress', allowedRoles: ['employee', 'team_lead', 'hr_manager', 'super_admin'], note: 'optional' },
+  { from: 'in_progress', to: 'completed', allowedRoles: ['employee', 'team_lead', 'hr_manager', 'super_admin'], note: 'optional' },
+  { from: 'completed', to: 'in_progress', allowedRoles: ['employee', 'team_lead', 'hr_manager', 'super_admin'], note: 'required' },
   { from: 'pending', to: 'completed', allowedRoles: ['team_lead'], note: 'required' },
 ] as const satisfies readonly {
   readonly from: TaskStatus;

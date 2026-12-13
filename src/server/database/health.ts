@@ -1,7 +1,7 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 
 /** Must match the latest migration required by this application release. */
-export const EXPECTED_DATABASE_MIGRATION = '0024';
+export const EXPECTED_DATABASE_MIGRATION = '0025';
 
 export interface DatabaseHealth {
   readonly status: 'healthy' | 'unhealthy';

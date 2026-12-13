@@ -85,8 +85,8 @@ export class BackendTimesheetService implements TimesheetService {
             remarks: remarks.data.filter((r) => r.relatedRecord.type === 'timesheet' && r.relatedRecord.workDate === input.date).map((r) => ({ id: r.id, author: ref(r.authorEmployeeId), employee: ref(r.employeeId), message: r.message, createdAtLabel: formatDate(r.createdAt), state: r.state, stateLabel: r.state, isCorrectionRequest: r.isCorrectionRequest, relatedLabel: formatDate(input.date), relatedHref: `/timesheets/${input.date}`, responseCount: r.responses.length, href: `/remarks/${r.id}` })),
             exemption: s.exemption ? { kind: s.exemption, label: s.exemption } : null, canAddEntry: canEdit, lockedReason: s.isLocked ? 'This period has been verified by HR.' : null, policyVersion: s.policyVersion, timezone: s.timezone });
     }
-    private async periodRows(employeeId: string, from: string, to: string, scoped = false) {
-        const result = await this.application.mapDays(employeeId, from, to, ({ summary, context }) => ({ summary, row: row(summary, context) }), scoped);
+    private async periodRows(employeeId: string, from: string, to: string, mode?: 'scoped' | 'selected_range') {
+        const result = await this.application.mapDays(employeeId, from, to, ({ summary, context }) => ({ summary, row: row(summary, context) }), mode);
         if (result.status !== 'success') return result;
         return success({ summaries: result.data.map(day => day.summary), rows: result.data.map(day => day.row) });
     }
@@ -98,13 +98,13 @@ export class BackendTimesheetService implements TimesheetService {
     async getMonth({ employeeId, month }: { employeeId: string; month: string }, scoped = false) {
         if (!isCalendarMonth(month)) return invalid('month', 'Choose a valid month.');
         const { from, to } = calendarMonthRange(month);
-        const result = await this.periodRows(employeeId, from, to, scoped);
+        const result = await this.periodRows(employeeId, from, to, scoped ? 'scoped' : undefined);
         if (result.status !== 'success') return result;
         const label = formatMonth(month);
         return success({ month, label, days: result.data.rows, totals: totals(label, result.data.summaries), isVerified: result.data.summaries.length > 0 && result.data.summaries.every(summary => summary.isLocked) });
     }
     async getRange({ employeeId, range }: { employeeId: string; range: DateRange }) {
-        const result = await this.periodRows(employeeId, range.from, range.to);
+        const result = await this.periodRows(employeeId, range.from, range.to, 'selected_range');
         if (result.status !== 'success') return result;
         return success({
             days: result.data.rows,

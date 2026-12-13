@@ -1,5 +1,8 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { AdminTimesheetEmployee, AdminTimesheetRow } from "@/contracts/admin-timesheets";
+import type { Paginated } from "@/contracts/query";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import type {
   HrService,
@@ -65,6 +68,7 @@ import {
   toDayStatusView,
   toDurationView,
 } from "@/lib/status";
+import { dateSchema } from "@/server/time/validation";
 import { AuthenticationService } from "@/server/authentication/service";
 import { MysqlAuthenticationStore } from "@/server/authentication/mysql-store";
 import { loadActorPolicyContext } from "@/server/authorization/mysql-context";
@@ -92,6 +96,10 @@ type Row = RowDataPacket & Record<string, unknown>;
 type HrServices = ReturnType<typeof createHrServices>;
 type TimeServices = ReturnType<typeof createTimeServices>;
 const today = businessToday;
+const adminTimesheetQuery = z.object({
+  employeeId: z.union([z.literal(""), z.uuid()]), from: dateSchema, to: dateSchema,
+  page: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+}).strict();
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const PRIORITIES: readonly Priority[] = ["low", "medium", "high", "urgent"];
 const PROJECT_STATUSES: readonly ProjectStatus[] = ["planned", "active", "on_hold", "completed", "closed"];
@@ -695,6 +703,52 @@ export class OperationsService {
       [endDate, endDate >= today(), assignmentId],
     );
     return success(await this.assignments(String(rows[0].employee_id)));
+  }
+
+  async listAdminTimesheetEmployees(userId: string): Promise<Result<readonly AdminTimesheetEmployee[]>> {
+    if (!(await this.hrActor(userId))) return denied();
+    const rows = await this.rows(`SELECT e.id,e.display_name,e.employee_code FROM employees e
+      WHERE ${listedEmployee('e')} ORDER BY e.display_name,e.employee_code,e.id`);
+    return success(rows.map(row => ({ id: String(row.id), fullName: String(row.display_name), employeeCode: String(row.employee_code) })));
+  }
+
+  async listAdminTimesheets(userId: string, query: unknown): Promise<Result<Paginated<AdminTimesheetRow>>> {
+    if (!(await this.hrActor(userId))) return denied();
+    const parsed = adminTimesheetQuery.safeParse(query);
+    if (!parsed.success) return invalid("filters", "Choose a valid employee and date range.", "Check the selected employee and dates.");
+    const { from, to, employeeId } = parsed.data;
+    if (from > to || to > today() || daysBetween(from, to) > 365)
+      return invalid("dateRange", "Choose a range of up to 366 days ending no later than today.", "Adjust the From and To dates.");
+
+    const employees = `FROM employees e WHERE ${listedEmployee('e')}
+      AND (e.hire_date IS NULL OR e.hire_date<=?) ${employeeId ? 'AND e.id=?' : ''}`;
+    const filters = employeeId ? [to, employeeId] : [to];
+    const [count] = await this.rows(`SELECT COALESCE(SUM(DATEDIFF(?,GREATEST(?,COALESCE(e.hire_date,?)))+1),0) total ${employees}`, [to, from, from, ...filters]);
+    const pageSize = 10;
+    const totalItems = Number(count.total);
+    const totalPages = Math.ceil(totalItems / pageSize);
+    const page = Math.min(parsed.data.page, Math.max(1, totalPages));
+    const pageInfo = { page, pageSize, totalItems, totalPages, hasPreviousPage: page > 1, hasNextPage: page < totalPages };
+    if (!totalItems) return success({ items: [], pageInfo });
+
+    const rows = await this.rows(`WITH RECURSIVE days AS (
+      SELECT CAST(? AS DATE) work_date UNION ALL
+      SELECT DATE_ADD(work_date,INTERVAL 1 DAY) FROM days WHERE work_date<?
+    ), roster AS (SELECT e.id,e.display_name,e.employee_code,e.job_title,e.hire_date ${employees})
+    SELECT e.*,d.work_date FROM days d JOIN roster e ON e.hire_date IS NULL OR e.hire_date<=d.work_date
+    ORDER BY d.work_date DESC,e.display_name,e.id LIMIT ? OFFSET ?`, [from, to, ...filters, pageSize, (page - 1) * pageSize]);
+    const items: AdminTimesheetRow[] = [];
+    for (const row of rows) {
+      const workDate = date(row.work_date);
+      const day = await this.time.application.day(String(row.id), workDate);
+      if (day.status !== "success" && day.status !== "not_found") return day;
+      const s = day.status === "success" ? day.data.summary : null;
+      items.push({ employee: employee(row), date: workDate, summary: s ? {
+        active: toDurationView(s.activeMinutes), break: toDurationView(s.breakMinutes), total: toDurationView(s.totalMinutes),
+        status: toDayStatusView(s.status), attendance: s.attendance,
+      } : null });
+    }
+    return success({ items, pageInfo });
   }
 
   async listPeriods(userId: string) {

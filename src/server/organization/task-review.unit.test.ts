@@ -3,7 +3,7 @@ import { TaskReviewApplicationService, type TaskReviewRepository } from './task-
 
 const repo = (): TaskReviewRepository => ({
   employeeForUser: vi.fn().mockResolvedValue({
-    id: 'e1', leadEmployeeId: 'lead', divisionIds: ['d1'], isTeamLead: false,
+    id: 'e1', leadEmployeeId: 'lead', divisionIds: ['d1'], isTeamLead: false, creatorRole: 'employee',
   }),
   reviewActorForUser: vi.fn().mockResolvedValue({
     employeeId: 'lead', isSuperAdministrator: false,
@@ -52,7 +52,7 @@ describe('self-created task application boundary', () => {
   it('creates a Team Lead self-task with no review or reviewer notification', async () => {
     const repository = repo();
     vi.mocked(repository.employeeForUser).mockResolvedValue({
-      id: 'lead', leadEmployeeId: null, divisionIds: ['d1'], isTeamLead: true,
+      id: 'lead', leadEmployeeId: null, divisionIds: ['d1'], isTeamLead: true, creatorRole: 'team_lead',
     });
     const sideEffects = effects();
     const result = await service(repository, sideEffects).raise('u', input);
@@ -77,7 +77,7 @@ describe('self-created task application boundary', () => {
   it('uses a reassigned current lead and maps concurrent loss to conflict', async () => {
     const repository = repo();
     vi.mocked(repository.employeeForUser).mockResolvedValue({
-      id: 'new-lead', leadEmployeeId: null, divisionIds: ['d1'], isTeamLead: true,
+      id: 'new-lead', leadEmployeeId: null, divisionIds: ['d1'], isTeamLead: true, creatorRole: 'team_lead',
     });
     vi.mocked(repository.currentLeadForEmployee).mockResolvedValue('new-lead');
     const application = service(repository);

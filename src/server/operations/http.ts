@@ -13,6 +13,8 @@ const allowed = {
     "saveAssignment",
     "endAssignment",
     "listPeriods",
+    "listAdminTimesheets",
+    "listAdminTimesheetEmployees",
     "getPeriod",
     "verifyPeriod",
     "requestUnlock",

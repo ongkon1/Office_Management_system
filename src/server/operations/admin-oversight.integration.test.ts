@@ -111,6 +111,28 @@ describe('Super Administrator oversight', () => {
     expect(JSON.stringify(audit[0])).not.toContain(account!.passwordHash);
   });
 
+  it('lets HR and Super Administrators select an employee and filter by inclusive dates', async () => {
+    const service = createOperationsService(env.pool, tokens[USER(1)]);
+    expect(data(await service.listAdminTimesheetEmployees(USER(1)))).toContainEqual({ id: EMPLOYEE(3), fullName: 'Nadia Islam', employeeCode: 'EMP-001' });
+    const query = { employeeId: EMPLOYEE(3), from: '2026-09-01', to: '2026-09-02', page: 1 };
+    const result = data(await service.listAdminTimesheets(USER(1), query));
+    expect(result.pageInfo.totalItems).toBe(2);
+    expect(result.items.map(item => item.date)).toEqual(['2026-09-02', '2026-09-01']);
+    expect(result.items[0]).toMatchObject({ employee: { id: EMPLOYEE(3) }, summary: { active: { minutes: 420 } } });
+    const all = data(await service.listAdminTimesheets(USER(1), { ...query, employeeId: '', page: 2 }));
+    expect(all.pageInfo).toMatchObject({ page: 2, totalItems: 22, hasPreviousPage: true, hasNextPage: true });
+    expect(all.items).toHaveLength(10);
+    expect(data(await service.listAdminTimesheets(USER(1), { ...query, from: '2026-10-04', to: '2026-10-04' })).items).toMatchObject([{ date: '2026-10-04', summary: { status: { status: 'missing' } } }]);
+    expect((await service.listAdminTimesheets(USER(1), { ...query, from: '2026-09-03' })).status).toBe('validation_failure');
+    const hr = createOperationsService(env.pool, tokens[USER(4)]);
+    expect(data(await hr.listAdminTimesheetEmployees(USER(4))).some(employee => employee.id === EMPLOYEE(3))).toBe(true);
+    expect(data(await hr.listAdminTimesheets(USER(4), query)).items.map(item => item.date)).toEqual(['2026-09-02', '2026-09-01']);
+    const lead = createOperationsService(env.pool, tokens[USER(2)]);
+    expect((await lead.listAdminTimesheetEmployees(USER(2))).status).toBe('permission_denied');
+    expect((await lead.listAdminTimesheets(USER(2), query)).status).toBe('permission_denied');
+    expect((await lead.listAdminTimesheets(USER(4), query)).status).toBe('permission_denied');
+  });
+
   it('keeps archived employees out of team views, report data and filters while retaining records', async () => {
     const target = EMPLOYEE(3);
     const admin = new BackendUserRoleAdmin(env.pool, tokens[USER(1)]);
@@ -135,6 +157,10 @@ describe('Super Administrator oversight', () => {
     expect(data(await getTaskReport(reports, filter.dateRange))).toMatchObject({ rows: [], assignees: [] });
     expect(data(await admin.getDivision(USER(1), POWERINAI)).members.some(row => row.employee.id === target)).toBe(false);
     const organization = createOperationsService(env.pool, tokens[USER(1)]);
+    expect(data(await organization.listAdminTimesheets(USER(1), { employeeId: target, ...filter.dateRange, page: 1 })).items).toEqual([]);
+    expect(data(await organization.listAdminTimesheetEmployees(USER(1))).some(employee => employee.id === target)).toBe(false);
+    const hr = createOperationsService(env.pool, tokens[USER(4)]);
+    expect(data(await hr.listAdminTimesheetEmployees(USER(4))).some(employee => employee.id === target)).toBe(false);
     expect(data(await organization.getProject(USER(1), CRM)).members.some(row => row.id === target)).toBe(false);
     expect(data(await organization.getTask(USER(1), CRM_TASK)).assignee).toBeNull();
     expect(await env.rows('SELECT id FROM time_entries WHERE employee_id=?', [target])).not.toHaveLength(0);

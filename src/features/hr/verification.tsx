@@ -362,7 +362,7 @@ function AmendDialog({
 /* FE-0520 — the workspace                                                    */
 /* -------------------------------------------------------------------------- */
 
-export function PeriodVerificationWorkspace({ periodId }: { periodId?: string }) {
+export function PeriodVerificationWorkspace({ periodId, browseLink }: { periodId?: string; browseLink?: React.ReactNode }) {
   const { user } = useSession();
   const [selected, setSelected] = React.useState<string | null>(periodId ?? null);
   const [verifyOpen, setVerifyOpen] = React.useState(false);
@@ -388,7 +388,7 @@ export function PeriodVerificationWorkspace({ periodId }: { periodId?: string })
   if (!active) {
     return (
       <PageContainer>
-        <PageHeader title="Timesheet verification" meta={<CompanyScope />} />
+        <PageHeader title="Timesheet verification" meta={<CompanyScope />} actions={browseLink} />
         <Callout tone="info" className="mt-5">
           No payroll period is configured.
         </Callout>
@@ -412,6 +412,7 @@ export function PeriodVerificationWorkspace({ periodId }: { periodId?: string })
         }
         actions={
           <>
+            {browseLink}
             {isLocked && (
               <Button
                 variant="secondary"

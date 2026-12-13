@@ -13,14 +13,21 @@ afterEach(async () => {
   database = undefined;
 });
 
-describe('Team Lead self-created task persistence', () => {
-  it('stores an immediately usable self-assigned task without approval or notification', async () => {
+describe('Self-created task persistence', () => {
+  it.each([[2, 'team_lead'], [4, 'hr_manager']] as const)('stores user %i’s %s task without approval or notification', async (userNumber, creatorRole) => {
     database = await createIsolatedDatabase();
     await database.connection.query(
       readFileSync(join(process.cwd(), 'scripts', 'seed-development.sql'), 'utf8'),
     );
     await database.connection.execute("INSERT INTO task_categories(id,name) VALUES(?, 'Delivery')", ['00000000-0000-4000-8000-000000000001']);
     await database.connection.execute("INSERT INTO clients(id,name) VALUES(?, 'Delivery client')", ['00000000-0000-4000-8000-000000000002']);
+    const suffix = String(userNumber).padStart(12, '0');
+    const employeeId = `40000000-0000-4000-8000-${suffix}`;
+    if (creatorRole === 'hr_manager') {
+      await database.connection.execute(`INSERT INTO employee_division_assignments
+        (id,employee_id,division_id,effective_from,allocation_percent_basis_points,expected_weekly_minutes,is_primary)
+        VALUES(UUID(),?,'10000000-0000-4000-8000-000000000001','2026-01-01',10000,2100,TRUE)`, [employeeId]);
+    }
     const effects = { audit: vi.fn().mockResolvedValue(undefined), notify: vi.fn().mockResolvedValue(undefined) };
     const service = new TaskReviewApplicationService(
       new MysqlTaskReviewRepository(database.connection as unknown as Pool, () => '2026-09-02'),
@@ -28,7 +35,7 @@ describe('Team Lead self-created task persistence', () => {
       () => '2026-09-02',
     );
 
-    const result = await service.raise('30000000-0000-4000-8000-000000000002', {
+    const result = await service.raise(`30000000-0000-4000-8000-${suffix}`, {
       projectId: '80000000-0000-4000-8000-000000000001',
       title: 'Prepare technical review',
       priority: 'high',
@@ -47,9 +54,9 @@ describe('Team Lead self-created task persistence', () => {
       [result.data.id],
     );
     expect(task).toMatchObject({
-      creator_employee_id: '40000000-0000-4000-8000-000000000002',
-      assignee_employee_id: '40000000-0000-4000-8000-000000000002',
-      creator_role: 'team_lead',
+      creator_employee_id: employeeId,
+      assignee_employee_id: employeeId,
+      creator_role: creatorRole,
       review_state: 'not_required',
       reviewer_employee_id: null,
       reviewed_at: null,

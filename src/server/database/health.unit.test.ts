@@ -11,14 +11,14 @@ describe('database readiness', () => {
     const query = vi.fn()
       .mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([[]])
-      .mockResolvedValueOnce([[{ version: '0024' }]]);
+      .mockResolvedValueOnce([[{ version: '0025' }]]);
 
     const result = await checkDatabaseReadiness(poolWith(query));
 
     expect(result).toMatchObject({
       status: 'healthy',
-      expectedMigration: '0024',
-      appliedMigration: '0024',
+      expectedMigration: '0025',
+      appliedMigration: '0025',
     });
     expect(query).toHaveBeenCalledTimes(3);
   });
@@ -33,7 +33,7 @@ describe('database readiness', () => {
 
     expect(result).toMatchObject({
       status: 'unhealthy',
-      expectedMigration: '0024',
+      expectedMigration: '0025',
       appliedMigration: '0010',
     });
   });

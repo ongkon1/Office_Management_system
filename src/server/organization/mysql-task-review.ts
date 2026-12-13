@@ -32,12 +32,13 @@ export class MysqlTaskReviewRepository implements TaskReviewRepository {
         lead_employee_id: string | null;
         division_id: string | null;
         is_team_lead: number;
+        is_hr_manager: number;
       })[]
     >(
       `SELECT e.id,COALESCE(dla.lead_employee_id,a.lead_employee_id) AS lead_employee_id,a.division_id,
        (EXISTS(
          SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
-         WHERE ur.user_id=e.user_id AND r.role_key='team_lead'
+         WHERE ur.user_id=e.user_id AND r.role_key='team_lead' AND r.is_active=TRUE
            AND ur.effective_from<=? AND (ur.effective_to IS NULL OR ur.effective_to>=?)
        ) OR EXISTS(
          -- OH-BE-0207: an effective department appointment is Team Lead
@@ -46,7 +47,10 @@ export class MysqlTaskReviewRepository implements TaskReviewRepository {
          JOIN departments od ON od.id=own.department_id AND od.is_active=TRUE
          WHERE own.lead_employee_id=e.id
            AND own.effective_from<=? AND (own.effective_to IS NULL OR own.effective_to>=?)
-       )) AS is_team_lead
+       )) AS is_team_lead,
+       EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+         WHERE ur.user_id=e.user_id AND r.role_key='hr_manager' AND r.is_active=TRUE
+           AND ur.effective_from<=? AND (ur.effective_to IS NULL OR ur.effective_to>=?)) AS is_hr_manager
        FROM employees e
        LEFT JOIN employee_division_assignments a ON a.employee_id=e.id AND a.is_active=TRUE
          AND a.effective_from<=? AND(a.effective_to IS NULL OR a.effective_to>=?)
@@ -54,7 +58,7 @@ export class MysqlTaskReviewRepository implements TaskReviewRepository {
        LEFT JOIN department_lead_assignments dla ON dla.department_id=dept.id
          AND dla.effective_from<=? AND (dla.effective_to IS NULL OR dla.effective_to>=?)
        WHERE e.user_id=? AND e.status='active'`,
-      [date, date, date, date, date, date, date, date, userId],
+      [date, date, date, date, date, date, date, date, date, date, userId],
     );
     if (!rows[0]) return null;
     return {
@@ -62,6 +66,7 @@ export class MysqlTaskReviewRepository implements TaskReviewRepository {
       leadEmployeeId: rows.find((row) => row.lead_employee_id)?.lead_employee_id ?? null,
       divisionIds: [...new Set(rows.map((row) => row.division_id).filter((value): value is string => value !== null))],
       isTeamLead: Boolean(rows[0].is_team_lead),
+      creatorRole: rows[0].is_hr_manager ? 'hr_manager' as const : rows[0].is_team_lead ? 'team_lead' as const : 'employee' as const,
     };
   }
 
@@ -122,7 +127,7 @@ export class MysqlTaskReviewRepository implements TaskReviewRepository {
        ) SELECT ?,p.id,p.division_id,?,'pending',?,?,?,?,?,?,?,?,?,?,?,? FROM projects p WHERE p.id=?`,
       [
         id, input.title, input.priority, input.employeeId, input.employeeId,
-        input.requiresReview ? 'employee' : 'team_lead', input.estimatedMinutes,
+        input.creatorRole, input.estimatedMinutes,
         input.startDate, input.dueDate || null, input.description,
         input.requiresReview ? 'pending_review' : 'not_required', input.categoryId ?? null, input.billingType ?? null, input.clientId ?? null, input.projectId,
       ],

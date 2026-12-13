@@ -48,7 +48,7 @@ export class BackendEmployeeViews {
     const reviewState = String(row.review_state ?? 'not_required') as TaskSummaryView['review']['state'];
     const reviewLabels = { not_required: 'No review required', pending_review: 'Awaiting review', approved: 'Approved', rejected: 'Not approved' };
     const reviewDetails = {
-      not_required: 'Assigned by your Team Lead.',
+      not_required: 'No approval is required.',
       pending_review: 'Your Team Lead must review this task before it can receive work.',
       approved: 'Your Team Lead approved this task.',
       rejected: 'This task cannot receive work.',

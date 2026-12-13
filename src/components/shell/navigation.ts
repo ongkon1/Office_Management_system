@@ -143,6 +143,7 @@ const NAVIGATION: Readonly<Record<RoleKey, readonly NavGroupDefinition[]>> = {
         TASK_CATEGORIES,
         { key: 'employees', label: 'Employees', href: '/employees', iconKey: 'users', inMobileBottomNav: true },
         { key: 'hr-timesheets', label: 'Timesheets', href: '/hr/timesheets', iconKey: 'clock', inMobileBottomNav: true },
+        { key: 'my-tasks', label: 'My Tasks', href: '/tasks', iconKey: 'check-square' },
         { key: 'attendance', label: 'Attendance', href: '/attendance', iconKey: 'calendar-check', flag: 'attendance', inMobileBottomNav: true },
         { key: 'reports', label: 'Reports', href: '/reports', iconKey: 'file-chart-column' },
         TASK_REPORT,

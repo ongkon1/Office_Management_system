@@ -225,11 +225,11 @@ export const mockTaskReviewService: TaskReviewService = {
     if (!viewer) return notFound();
 
     const role = viewer.primaryRole;
-    if (role !== 'employee' && role !== 'team_lead') {
+    if (role !== 'employee' && role !== 'team_lead' && role !== 'hr_manager') {
       return success({
         projects: [],
         canCreate: false,
-        createBlockedReason: 'Only an employee or Team Lead can create a task for themselves.',
+        createBlockedReason: 'Only an employee, Team Lead, or HR Manager can create a task for themselves.',
         requiresReview: false,
         reviewerName: null,
         maxDueDateHint: DEMO_TODAY,
@@ -277,9 +277,9 @@ export const mockTaskReviewService: TaskReviewService = {
         : conflict('This request was already used for a different task.', 'Reload the page and raise the task again.');
     }
 
-    if (viewer.primaryRole !== 'employee' && viewer.primaryRole !== 'team_lead') {
+    if (viewer.primaryRole !== 'employee' && viewer.primaryRole !== 'team_lead' && viewer.primaryRole !== 'hr_manager') {
       return denied(
-        'Only an employee or Team Lead can create a task for themselves.',
+        'Only an employee, Team Lead, or HR Manager can create a task for themselves.',
         'Ask a Team Lead to assign the work if you need a task.',
       );
     }

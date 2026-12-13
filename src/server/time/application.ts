@@ -89,29 +89,52 @@ export class TimeApplication {
                 return unauthenticated;
             if (!this.canRead(actor, employeeId))
                 return notFound();
-            // The session resolver queries the pool. Finish it before checking out a transaction connection.
-            return this.repository.transaction(async (tx) => {
-                const context = await tx.context(employeeId, date);
-                if (!context)
-                    return notFound();
-                const entries = context.entries.filter((e) => e.isActive && this.visible(actor, context, e));
-                const allVisible = entries.length === context.entries.filter((e) => e.isActive).length;
-                const summary = allVisible && locked(context) && context.snapshot ? context.snapshot : this.summary(employeeId, date, context, entries.filter((e) => e.state !== 'draft'));
-                return success({ context: { ...context, entries, snapshot: allVisible ? context.snapshot : null }, summary, actor });
-            });
+            return this.readDay(actor, employeeId, date);
+        });
+    }
+    private readDay(actor: ActorPolicyContext, employeeId: string, date: string) {
+        // Authorization resolves before a transaction checks out a connection.
+        return this.repository.transaction(async (tx) => {
+            const context = await tx.context(employeeId, date);
+            if (!context) return notFound();
+            const entries = context.entries.filter(e => e.isActive && this.visible(actor, context, e));
+            const allVisible = entries.length === context.entries.filter(e => e.isActive).length;
+            const summary = allVisible && locked(context) && context.snapshot ? context.snapshot : this.summary(employeeId, date, context, entries.filter(e => e.state !== 'draft'));
+            return success({ context: { ...context, entries, snapshot: allVisible ? context.snapshot : null }, summary, actor });
         });
     }
     async summaries(employeeId: string, from: string, to: string): Promise<Result<readonly DailySummary[]>> {
         return this.mapDays(employeeId, from, to, ({ summary }) => summary);
     }
-    async mapDays<T>(employeeId: string, from: string, to: string, project: (day: { summary: DailySummary; context: DayContext }) => T, scoped = false): Promise<Result<readonly T[]>> {
+    async mapDays<T>(employeeId: string, from: string, to: string, project: (day: { summary: DailySummary; context: DayContext }) => T, mode: 'strict' | 'scoped' | 'selected_range' = 'strict'): Promise<Result<readonly T[]>> {
         if (!dateSchema.safeParse(from).success || !dateSchema.safeParse(to).success || to < from || daysBetween(from, to) > 366)
             return invalid('dateRange', 'Choose an ordered range of at most 367 days.');
+        if (mode === 'selected_range') {
+            return this.run(async () => {
+                const actor = await this.resolveActor(from);
+                if (!actor) return unauthenticated;
+                if (actor.employeeId !== employeeId) return this.mapDays(employeeId, from, to, project);
+
+                // A self-read has the same permissions across the range. Missing
+                // calculation contexts must not hide the employee's other days.
+                const dates = Array.from({ length: daysBetween(from, to) + 1 }, (_, offset) => addDays(from, offset));
+                const items: T[] = [];
+                const batchSize = 3;
+                for (let offset = 0; offset < dates.length; offset += batchSize) {
+                    const days = await Promise.all(dates.slice(offset, offset + batchSize).map(date => this.readDay(actor, employeeId, date)));
+                    for (const result of days) {
+                        if (result.status === 'success') items.push(project(result.data));
+                        else if (result.status !== 'not_found') return result;
+                    }
+                }
+                return success(items);
+            });
+        }
         const items: T[] = [];
         for (let date = from; ; date = addDays(date, 1)) {
             const result = await this.day(employeeId, date);
             if (result.status === 'success') items.push(project(result.data));
-            else if (!(scoped && result.status === 'not_found')) return result;
+            else if (!(mode === 'scoped' && result.status === 'not_found')) return result;
             if (date === to) break;
         }
         return success(items);

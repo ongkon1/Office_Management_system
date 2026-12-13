@@ -1,4 +1,6 @@
 import type { HrService } from "@/contracts/hr";
+import type { AdminTimesheetEmployee, AdminTimesheetQuery, AdminTimesheetRow } from "@/contracts/admin-timesheets";
+import type { Paginated } from "@/contracts/query";
 import type { TeamLeadService } from "@/contracts/team-lead";
 import type { EmployeeDashboardViewService } from "@/contracts/employee-views";
 import type { ManagementService } from "@/contracts/finance";
@@ -31,6 +33,11 @@ const call = <T>(
   method: string,
   args: readonly unknown[],
 ) => serverPost<T>("/api/operations", { service, method, args });
+
+export const listAdminTimesheets = (userId: string, query: AdminTimesheetQuery) =>
+  call<Paginated<AdminTimesheetRow>>("hr", "listAdminTimesheets", [userId, query]);
+export const listAdminTimesheetEmployees = (userId: string) =>
+  call<readonly AdminTimesheetEmployee[]>("hr", "listAdminTimesheetEmployees", [userId]);
 
 export const serverOperationsHrService = new Proxy(
   {},
