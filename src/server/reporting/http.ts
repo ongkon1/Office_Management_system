@@ -7,10 +7,14 @@ import type { createReportingServices } from './composition';
 import { preview } from './adapters';
 import { getTeamSummary } from './team-summary';
 import { teamSummaryWorkbook } from './team-summary-excel';
+import { getTaskReport } from './task-report';
+import { taskReportWorkbook } from './task-report-excel';
+import { hasPermission } from '@/server/authorization/policy';
 import { mediaTypes } from './formats';
 const command = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('report.run'), reportKey: z.string().max(100), query: z.record(z.string(), z.unknown()) }).strict(),
     z.object({ operation: z.literal('team-summary.run'), query: z.unknown(), excel: z.boolean().optional() }).strict(),
+    z.object({ operation: z.literal('task-report.export'), query: z.record(z.string(), z.string()) }).strict(),
     z.object({ operation: z.literal('export.request'), input: z.unknown() }).strict(),
     z.object({ operation: z.literal('export.transition'), id: z.uuid(), action: z.enum(['cancel', 'retry', 'delete']) }).strict(),
     z.object({ operation: z.literal('finance.change'), kind: z.enum(['rate', 'billable', 'budget', 'payroll']), input: z.unknown() }).strict(),
@@ -51,6 +55,29 @@ export async function handleReportingMutation(request: Request, factory: () => R
                 return new Response(workbook, {
                     headers: { 'Content-Type': mediaTypes.excel, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
                         'Content-Disposition': `attachment; filename="team-summary-${report.range.from}-${report.range.to}.xlsx"` },
+                });
+            }
+            case 'task-report.export': {
+                // The page number belongs to the screen; an export always holds every matching task.
+                const { page: _page, ...filters } = c.query;
+                void _page;
+                // Viewing the report needs an HR or Super Administrator role (checked inside
+                // getTaskReport); exporting it additionally needs the export capability.
+                const actor = await s.reports.actor();
+                if (!actor || !hasPermission(actor, 'report.export'))
+                    return resultResponse({ status: 'permission_denied', code: 'FORBIDDEN', message: 'You cannot perform this operation.' });
+                const result = await getTaskReport(s.reports, filters, { allRows: true });
+                if (result.status !== 'success') return resultResponse(result);
+                const report = result.data;
+                const workbook = await taskReportWorkbook(report, filters, s.reports.requests.now());
+                await new AuditWriter(new MysqlAuditSink(s.reports.requests.repository.pool)).append({
+                    actorUserId: actor.userId, action: 'export.task_report', resourceType: 'report',
+                    correlationId: randomUUID(), scope: { range: report.range, format: 'excel', rowCount: report.rows.length,
+                        filters: { title: filters.title ?? null, assigneeId: filters.assigneeId ?? null, projectId: filters.projectId ?? null, clientId: filters.clientId ?? null } },
+                });
+                return new Response(workbook, {
+                    headers: { 'Content-Type': mediaTypes.excel, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+                        'Content-Disposition': `attachment; filename="task-report-${report.range.from}-${report.range.to}.xlsx"` },
                 });
             }
             case 'report.run': {

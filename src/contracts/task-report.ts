@@ -35,5 +35,15 @@ export interface TaskReportView {
   readonly clients: readonly TaskReportOption[];
   readonly projects: readonly TaskReportOption[];
   readonly rows: readonly TaskReportRow[];
+  /**
+   * Totals over every task matching the filters, not only the current page.
+   * Restricted or unverified cost hides the cost total. Work without a BDT
+   * rate counts as zero, and `excludesUnratedWork` says that happened.
+   */
+  readonly totals: {
+    readonly spent: DurationView;
+    readonly cost: TaskReportRow['cost'];
+    readonly excludesUnratedWork: boolean;
+  };
   readonly pageInfo: PageInfo;
 }

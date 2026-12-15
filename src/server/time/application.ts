@@ -76,7 +76,7 @@ export class TimeApplication {
             await tx.remember(actor.userId, operation, key, hash, result);
         return result;
     }
-    async day(employeeId: string, date: string): Promise<Result<{
+    async day(employeeId: string, date: string, view?: 'self_timesheet'): Promise<Result<{
         context: DayContext;
         summary: DailySummary;
         actor: ActorPolicyContext;
@@ -89,13 +89,14 @@ export class TimeApplication {
                 return unauthenticated;
             if (!this.canRead(actor, employeeId))
                 return notFound();
-            return this.readDay(actor, employeeId, date);
+            return this.readDay(actor, employeeId, date, view);
         });
     }
-    private readDay(actor: ActorPolicyContext, employeeId: string, date: string) {
+    private readDay(actor: ActorPolicyContext, employeeId: string, date: string, view?: 'self_timesheet') {
         // Authorization resolves before a transaction checks out a connection.
         return this.repository.transaction(async (tx) => {
-            const context = await tx.context(employeeId, date);
+            const options = view === 'self_timesheet' && actor.employeeId === employeeId ? { allowUnassignedPolicy: true } : undefined;
+            const context = await tx.context(employeeId, date, undefined, options);
             if (!context) return notFound();
             const entries = context.entries.filter(e => e.isActive && this.visible(actor, context, e));
             const allVisible = entries.length === context.entries.filter(e => e.isActive).length;
@@ -106,7 +107,7 @@ export class TimeApplication {
     async summaries(employeeId: string, from: string, to: string): Promise<Result<readonly DailySummary[]>> {
         return this.mapDays(employeeId, from, to, ({ summary }) => summary);
     }
-    async mapDays<T>(employeeId: string, from: string, to: string, project: (day: { summary: DailySummary; context: DayContext }) => T, mode: 'strict' | 'scoped' | 'selected_range' = 'strict'): Promise<Result<readonly T[]>> {
+    async mapDays<T>(employeeId: string, from: string, to: string, project: (day: { summary: DailySummary; context: DayContext }) => T, mode: 'strict' | 'scoped' | 'selected_range' = 'strict', view?: 'self_timesheet'): Promise<Result<readonly T[]>> {
         if (!dateSchema.safeParse(from).success || !dateSchema.safeParse(to).success || to < from || daysBetween(from, to) > 366)
             return invalid('dateRange', 'Choose an ordered range of at most 367 days.');
         if (mode === 'selected_range') {
@@ -121,7 +122,7 @@ export class TimeApplication {
                 const items: T[] = [];
                 const batchSize = 3;
                 for (let offset = 0; offset < dates.length; offset += batchSize) {
-                    const days = await Promise.all(dates.slice(offset, offset + batchSize).map(date => this.readDay(actor, employeeId, date)));
+                    const days = await Promise.all(dates.slice(offset, offset + batchSize).map(date => this.readDay(actor, employeeId, date, view)));
                     for (const result of days) {
                         if (result.status === 'success') items.push(project(result.data));
                         else if (result.status !== 'not_found') return result;
@@ -132,7 +133,7 @@ export class TimeApplication {
         }
         const items: T[] = [];
         for (let date = from; ; date = addDays(date, 1)) {
-            const result = await this.day(employeeId, date);
+            const result = await this.day(employeeId, date, view);
             if (result.status === 'success') items.push(project(result.data));
             else if (!(mode === 'scoped' && result.status === 'not_found')) return result;
             if (date === to) break;

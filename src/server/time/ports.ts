@@ -17,6 +17,7 @@ export interface StoredEntry extends TimeEntry {
 export interface DayContext {
     readonly policy: WorkPolicy;
     readonly policyId: string;
+    readonly policyUnassigned?: boolean;
     readonly entries: readonly StoredEntry[];
     readonly effectiveDivisionIds: readonly string[];
     readonly divisions: readonly Division[];
@@ -50,7 +51,7 @@ export interface TimeRepository {
     transaction<T>(work: (tx: TimeRepository) => Promise<Result<T>>): Promise<Result<T>>;
     lockEmployee(id: string): Promise<boolean>;
     lockPeriods(): Promise<void>;
-    context(employeeId: string, date: string, policyId?: string): Promise<DayContext | null>;
+    context(employeeId: string, date: string, policyId?: string, options?: { allowUnassignedPolicy?: boolean }): Promise<DayContext | null>;
     keyUsed(key: string): Promise<boolean>;
     lockTask(id: string): Promise<void>;
     revisions(id: string): Promise<readonly { id: string; reason: string; changedAt: string; before: StoredEntry; after: StoredEntry }[]>;

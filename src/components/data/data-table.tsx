@@ -55,6 +55,16 @@ export interface DataTableProps<TRow> {
   /** Card body for widths below `md`. Without it, the table scrolls instead. */
   renderMobileCard?: (row: TRow) => React.ReactNode;
 
+  /**
+   * An optional totals row, rendered as `<tfoot>` under the rows (and as a
+   * final card on narrow screens). `cells` is keyed by column key; the first
+   * visible column carries `label` unless a cell is given for it.
+   */
+  footer?: {
+    label: string;
+    cells: Readonly<Record<string, React.ReactNode>>;
+  };
+
   className?: string;
 }
 
@@ -89,6 +99,7 @@ export function DataTable<TRow>({
   rowActions,
   onRowClick,
   renderMobileCard,
+  footer,
   className,
 }: DataTableProps<TRow>) {
   const [hiddenColumns, setHiddenColumns] = React.useState<readonly string[]>([]);
@@ -194,6 +205,21 @@ export function DataTable<TRow>({
               </li>
             );
           })}
+          {footer && (
+            <li className="rounded-xl border border-border bg-accent-subtle/50 p-4 shadow-sm">
+              <dl className="grid min-w-0 grid-cols-1 gap-2 break-words">
+                <div><dt className="sr-only">Row</dt><dd className="font-semibold text-ink">{footer.label}</dd></div>
+                {columns
+                  .filter((column) => column.key in footer.cells && column.key !== columns[0]?.key)
+                  .map((column) => (
+                    <div key={column.key} className="flex flex-wrap justify-between gap-x-3">
+                      <dt className="text-ink-muted">{column.header}</dt>
+                      <dd className="min-w-0 font-semibold">{footer.cells[column.key]}</dd>
+                    </div>
+                  ))}
+              </dl>
+            </li>
+          )}
         </ul>
       )}
 
@@ -360,6 +386,25 @@ export function DataTable<TRow>({
               );
             })}
           </tbody>
+          {footer && (
+            <tfoot>
+              <tr className="border-t-2 border-t-border-strong bg-accent-subtle/50 font-semibold">
+                {selectable && <td className="px-3 py-[var(--row-padding-y)]" />}
+                {visibleColumns.map((column, index) => {
+                  const className = cn(
+                    'px-4 py-[var(--row-padding-y)] text-ink',
+                    column.align === 'right' ? 'text-right tabular' : 'text-left',
+                    column.hideBelow && HIDE_CLASSES[column.hideBelow],
+                  );
+                  if (index === 0 && !(column.key in footer.cells)) {
+                    return <th key={column.key} scope="row" className={className}>{footer.label}</th>;
+                  }
+                  return <td key={column.key} className={className}>{footer.cells[column.key]}</td>;
+                })}
+                {rowActions && <td className="px-3 py-[var(--row-padding-y)]" />}
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
 

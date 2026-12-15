@@ -213,6 +213,7 @@ export interface TimesheetDayView {
   readonly exemption: { readonly kind: string; readonly label: string } | null;
   readonly canAddEntry: boolean;
   readonly lockedReason: string | null;
+  readonly policyUnassigned?: boolean;
   readonly policyVersion: number;
   readonly timezone: string;
 }

@@ -87,10 +87,29 @@ describe('Modify B2 authoritative work-log workflows', () => {
         }
     });
 
-    it('keeps days covered by a work policy when a selected self-timesheet range crosses its start date', async () => {
+    it('shows both sides of a policy start date in the selected self-timesheet range', async () => {
         const service = new BackendTimesheetService(app);
         const result = await service.getRange({ employeeId, range: { from: '2025-12-31', to: '2026-01-02' } });
-        expect(result).toMatchObject({ status: 'success', data: { days: [{ date: '2026-01-01' }, { date: '2026-01-02' }] } });
+        expect(result).toMatchObject({ status: 'success', data: { days: [{ date: '2025-12-31' }, { date: '2026-01-01' }, { date: '2026-01-02' }] } });
+    });
+
+    it('shows own timesheet with recorded or standard schedule when no work policy is assigned', async () => {
+        await pool.execute("UPDATE work_policies SET is_active=FALSE WHERE id='61000000-0000-4000-8000-000000000001'");
+        try {
+            const service = new BackendTimesheetService(app);
+            expect(await service.getDay({ employeeId, date: '2026-09-02' })).toMatchObject({
+                status: 'success', data: { policyUnassigned: true, policyVersion: 1, canAddEntry: false,
+                    summary: { active: { minutes: 420 }, total: { minutes: 480 } }, entries: expect.any(Array) },
+            });
+            expect(await service.getDay({ employeeId, date: '2026-09-03' })).toMatchObject({
+                status: 'success', data: { policyUnassigned: true, policyVersion: 0, canAddEntry: false,
+                    summary: { active: { minutes: 0 }, requiredActive: { minutes: 420 }, status: { status: 'missing' } } },
+            });
+            expect(await service.getDay({ employeeId: 'unknown', date: '2026-09-03' })).toMatchObject({ status: 'not_found' });
+            expect(await create('2026-09-03')).toMatchObject({ status: 'not_found' });
+        } finally {
+            await pool.execute("UPDATE work_policies SET is_active=TRUE WHERE id='61000000-0000-4000-8000-000000000001'");
+        }
     });
 
     it('returns a full Team Lead month with the same scoped totals as the day view', async () => {

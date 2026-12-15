@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { success } from '@/contracts/results';
-import type { TeamSummaryMetrics, TeamSummaryOptions, TeamSummaryReport } from '@/contracts/team-summary-report';
+import type { TeamSummaryDay, TeamSummaryMetrics, TeamSummaryOptions, TeamSummaryReport } from '@/contracts/team-summary-report';
 import { aggregateSummaries, sumActiveMinutes, underTimeMinutesForDay } from '@/lib/calculation/engine';
 import { HrRepository } from '@/server/hr/repository';
 import { invalid } from '@/server/time/validation';
@@ -82,24 +82,32 @@ export async function getTeamSummary(app: ReportApplication, raw: unknown) {
     await connection.commit();
     if (gathered.status !== 'success') return gathered;
 
-    const people = new Map<string, { employee: string; metrics: TeamSummaryMetrics; tasks: Set<string> }>();
+    const people = new Map<string, { employee: string; metrics: TeamSummaryMetrics; tasks: Set<string>; days: TeamSummaryDay[] }>();
     for (const day of gathered.data) {
-      const person = people.get(day.employeeId) ?? { employee: day.employee, metrics: emptyMetrics(), tasks: new Set<string>() };
+      const person = people.get(day.employeeId) ?? { employee: day.employee, metrics: emptyMetrics(), tasks: new Set<string>(), days: [] };
       people.set(day.employeeId, person);
       const original = day.originalSummary;
-      person.metrics.activeMinutes += day.summary.activeMinutes;
+      const daily: TeamSummaryDay = {
+        date: day.date, activeMinutes: day.summary.activeMinutes,
+        breakMinutes: day.summary.breakMinutes, totalMinutes: day.summary.totalMinutes,
+        overtimeMinutes: aggregateSummaries([original], day.context.policy.overtimeThresholdMinutes).overtimeMinutes,
+        underTimeMinutes: underTimeMinutesForDay(original),
+        status: original.status, attendance: original.attendance,
+      };
+      person.days.push(daily);
+      person.metrics.activeMinutes += daily.activeMinutes;
       person.metrics.billableMinutes += sumActiveMinutes(day.context.entries.filter(entry =>
         entry.taskId && taskById.get(entry.taskId)?.billing_type === 'billable'));
-      person.metrics.overtimeMinutes += aggregateSummaries([original], day.context.policy.overtimeThresholdMinutes).overtimeMinutes;
-      person.metrics.underTimeMinutes += underTimeMinutesForDay(original);
+      person.metrics.overtimeMinutes += daily.overtimeMinutes;
+      person.metrics.underTimeMinutes += daily.underTimeMinutes;
       for (const entry of day.context.entries) if (entry.taskId) person.tasks.add(entry.taskId);
     }
     const totals = emptyMetrics();
-    const rows = Array.from(people, ([employeeId, { employee, metrics, tasks: workedTasks }]) => {
+    const rows = Array.from(people, ([employeeId, { employee, metrics, tasks: workedTasks, days }]) => {
       metrics.tasks = workedTasks.size;
       metrics.completed = [...workedTasks].filter(id => taskById.get(id)?.status === 'completed').length;
       for (const key of Object.keys(totals) as (keyof TeamSummaryMetrics)[]) totals[key] += metrics[key];
-      return { employeeId, employee, ...metrics };
+      return { employeeId, employee, days, ...metrics };
     }).sort((a, b) => a.employee.localeCompare(b.employee) || a.employeeId.localeCompare(b.employeeId));
     const filterLabels = choices.flatMap(choice => {
       const selectedValues = filters[choice.kind];

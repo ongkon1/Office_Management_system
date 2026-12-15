@@ -6,18 +6,23 @@ import { DateRangeFilter, MultiSelectFilter } from '@/components/data/filters';
 import { DataTable, type DataTableColumn } from '@/components/data/data-table';
 import { Alert } from '@/components/feedback/alert';
 import { Card } from '@/components/feedback/card';
+import { Tabs, TabPanel } from '@/components/feedback/disclosure';
 import { PageContainer, PageHeader } from '@/components/layout/page';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { StatusIndicator } from '@/components/ui/status-indicator';
 import { useSession } from '@/features/access/session-provider';
-import type { TeamSummaryMetrics, TeamSummaryQuery, TeamSummaryReport } from '@/contracts/team-summary-report';
-import { calendarMonthRange } from '@/lib/business-date';
-import { daysBetween, formatDateRange, formatDuration, formatPercent } from '@/lib/format';
+import type { TeamSummaryDay, TeamSummaryMetrics, TeamSummaryQuery, TeamSummaryReport } from '@/contracts/team-summary-report';
+import { businessToday, calendarMonthRange } from '@/lib/business-date';
+import { daysBetween, formatDateRange, formatDateWithWeekday, formatDuration, formatPercent } from '@/lib/format';
+import { describeTeamSummaryDay } from '@/lib/team-summary-day';
 import { useAsync } from '@/lib/use-async';
 import { downloadTeamSummary, runTeamSummary, teamSummaryOptions } from '@/services/server/team-summary-report';
 
 type Row = TeamSummaryReport['rows'][number];
+const summaryTab = 'team-summary-overview';
 
-const columns: readonly DataTableColumn<Row>[] = [
+const columns: readonly DataTableColumn<Omit<Row, 'days'>>[] = [
   { key: 'employee', header: 'Employee', alwaysVisible: true, render: row => row.employee },
   { key: 'activeMinutes', header: 'Active time', align: 'right', render: row => formatDuration(row.activeMinutes) },
   { key: 'tasks', header: 'Logged tasks', align: 'right', render: row => row.tasks },
@@ -29,6 +34,52 @@ const columns: readonly DataTableColumn<Row>[] = [
 ];
 
 const defaults = (): TeamSummaryQuery => ({ range: calendarMonthRange(), filters: {}, overtimeOnly: false });
+
+function DayStatus({ day, today }: { day: TeamSummaryDay; today: string }) {
+  const display = describeTeamSummaryDay(day, today);
+  if (display.kind === 'attendance') return <Badge tone="neutral">{display.label}</Badge>;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <StatusIndicator status={display.status} />
+      {display.extra && <Badge tone="neutral">{display.extra}</Badge>}
+    </div>
+  );
+}
+
+function EmployeeDays({ employee, today }: { employee: Row; today: string }) {
+  const dailyColumns: readonly DataTableColumn<TeamSummaryDay>[] = [
+    { key: 'date', header: 'Date', alwaysVisible: true, render: day => formatDateWithWeekday(day.date) },
+    { key: 'activeMinutes', header: 'Active work', align: 'right', render: day => formatDuration(day.activeMinutes) },
+    { key: 'breakMinutes', header: 'Break', align: 'right', render: day => formatDuration(day.breakMinutes) },
+    { key: 'totalMinutes', header: 'Total', align: 'right', render: day => formatDuration(day.totalMinutes) },
+    { key: 'underTimeMinutes', header: 'Under-time', align: 'right', render: day => formatDuration(day.underTimeMinutes) },
+    { key: 'overtimeMinutes', header: 'Overtime', align: 'right', render: day => formatDuration(day.overtimeMinutes) },
+    { key: 'status', header: 'Status', alwaysVisible: true, render: day => <DayStatus day={day} today={today} /> },
+  ];
+  return (
+    <>
+      <h3 className="mb-3 text-h3 text-ink">{employee.employee}</h3>
+      <DataTable caption={`Daily timesheet for ${employee.employee}`} rows={employee.days} columns={dailyColumns}
+        getRowId={day => day.date} emptyState={{ title: 'No days match these filters' }}
+        renderMobileCard={day => (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold">{formatDateWithWeekday(day.date)}</p>
+              <DayStatus day={day} today={today} />
+            </div>
+            <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {dailyColumns.slice(1, -1).map(column => (
+                <div key={column.key}>
+                  <dt className="text-caption text-ink-muted">{column.header}</dt>
+                  <dd>{column.render(day)}</dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )} />
+    </>
+  );
+}
 
 function Metrics({ value }: { value: TeamSummaryMetrics }) {
   const row = { employeeId: '', employee: '', ...value };
@@ -55,9 +106,12 @@ function TeamSummaryContent() {
   const [rangeError, setRangeError] = useState('');
   const [downloadError, setDownloadError] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const [selectedTab, setSelectedTab] = useState(summaryTab);
   const { state: options, reload: reloadOptions } = useAsync(teamSummaryOptions, []);
   const { state, reload } = useAsync(() => runTeamSummary(applied), [applied]);
   const report = state.status === 'success' ? state.data : null;
+  const employee = report?.rows.find(row => row.employeeId === selectedTab);
+  const activeTab = employee?.employeeId ?? summaryTab;
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -128,6 +182,7 @@ function TeamSummaryContent() {
               const reset = defaults();
               setDraft(reset);
               setApplied(reset);
+              setSelectedTab(summaryTab);
               setRangeError('');
               setDownloadError('');
             }}>Clear filters</Button>
@@ -141,11 +196,12 @@ function TeamSummaryContent() {
             {report.filters.length > 0 && <p className="text-body-sm text-ink-muted">
               {report.filters.map(filter => `${filter.label} (${filter.values.join(', ')})`).join(' · ')}
             </p>}
-            <Metrics value={report.totals} />
             <p className="text-caption text-ink-muted">
               Active and billable time reflect the selected work logs. Under-time and overtime reflect the full day for each matching employee and date.
               Completed counts logged tasks that are currently completed.
             </p>
+            <Tabs label="Team summary views" activeKey={activeTab} onChange={setSelectedTab}
+              items={[{ key: summaryTab, label: 'Team Summary' }, ...report.rows.map(row => ({ key: row.employeeId, label: row.employee }))]} />
           </>
         )}
         {state.status === 'failure' ? (
@@ -153,13 +209,22 @@ function TeamSummaryContent() {
             <p>{state.failure.message}</p>
             {state.failure.status === 'error' && <Button variant="secondary" onClick={reload}>Try again</Button>}
           </Alert>
+        ) : report ? (
+          <TabPanel tabKey={activeTab} activeKey={activeTab} className="space-y-4">
+            {employee ? <EmployeeDays employee={employee} today={businessToday(new Date(report.generatedAt))} /> : (
+              <>
+                <Metrics value={report.totals} />
+                <DataTable caption="Team summary by employee" rows={report.rows} columns={columns}
+                  getRowId={row => row.employeeId}
+                  emptyState={{ title: 'No employee days match these filters' }}
+                  renderMobileCard={row => (
+                    <div className="space-y-2"><h3 className="font-semibold">{row.employee}</h3><Metrics value={row} /></div>
+                  )} />
+              </>
+            )}
+          </TabPanel>
         ) : (
-          <DataTable caption="Team summary by employee" rows={report?.rows ?? []} columns={columns}
-            getRowId={row => row.employeeId} loading={state.status === 'loading'}
-            emptyState={{ title: 'No employee days match these filters' }}
-            renderMobileCard={row => (
-              <div className="space-y-2"><h3 className="font-semibold">{row.employee}</h3><Metrics value={row} /></div>
-            )} />
+          <DataTable caption="Team summary by employee" rows={[]} columns={columns} getRowId={row => row.employeeId} loading />
         )}
       </Card>
     </PageContainer>

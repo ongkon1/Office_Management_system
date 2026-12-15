@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { Download } from 'lucide-react';
 import { DataTable, type DataTableColumn } from '@/components/data/data-table';
 import { DateRangeFilter } from '@/components/data/filters';
 import { Alert } from '@/components/feedback/alert';
@@ -17,7 +18,7 @@ import { MoneyValue } from '@/features/finance/shared';
 import { calendarMonthRange } from '@/lib/business-date';
 import { formatDateRange } from '@/lib/format';
 import { useAsync } from '@/lib/use-async';
-import { taskReport } from '@/services/server/task-report';
+import { downloadTaskReport, taskReport } from '@/services/server/task-report';
 
 function TaskCost({ cost }: { cost: TaskReportRow['cost'] }) {
   if (!cost.visible && cost.reason === 'unverified') {
@@ -56,6 +57,8 @@ function TaskReportContent() {
   const [query, setQuery] = useState<TaskReportQuery>({});
   const [customRange, setCustomRange] = useState<DateRange | null>(null);
   const [dateError, setDateError] = useState<string>();
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
   const { state, previous, reload } = useAsync(() => taskReport(query), [query]);
   const data = state.status === 'success' ? state.data : null;
   const choices = data ?? previous;
@@ -82,6 +85,25 @@ function TaskReportContent() {
     setDateError(undefined);
   }
 
+  async function download() {
+    setDownloading(true);
+    setDownloadError('');
+    try {
+      // The applied filters, not the unsaved form, so the file matches the table.
+      const blob = await downloadTaskReport(query);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = data ? `task-report-${data.range.from}-${data.range.to}.xlsx` : 'task-report.xlsx';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setDownloadError(error instanceof Error ? error.message : 'Excel export could not be generated.');
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   const serverDateError = state.status === 'failure' && state.failure.status === 'validation_failure'
     ? state.failure.fieldErrors.find(error => ['from', 'to', 'dateRange'].includes(error.field))?.message
     : undefined;
@@ -94,7 +116,19 @@ function TaskReportContent() {
         crumbs={[{ label: 'Reports', href: '/reports' }, { label: 'Task Report' }]}
         backHref="/reports"
         backLabel="Reports"
+        actions={
+          <Button
+            variant="primary"
+            iconLeading={<Download aria-hidden className="size-4" />}
+            disabled={!data || data.pageInfo.totalItems === 0}
+            loading={downloading}
+            onClick={() => void download()}
+          >
+            Export Excel
+          </Button>
+        }
       />
+      {downloadError && <Alert className="mt-4" tone="danger" title="Export unavailable" live>{downloadError}</Alert>}
       <Card className="mt-5">
         <form onSubmit={apply} className="space-y-4" aria-label="Task report filters">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -146,6 +180,22 @@ function TaskReportContent() {
             columns={columns}
             getRowId={row => row.id}
             pageInfo={data?.pageInfo}
+            footer={data && data.pageInfo.totalItems > 0 ? {
+              label: data.pageInfo.totalPages > 1
+                ? `Total, all ${data.pageInfo.totalItems.toLocaleString('en-US')} tasks`
+                : 'Total',
+              cells: {
+                spent: <Duration value={data.totals.spent} />,
+                cost: (
+                  <>
+                    <TaskCost cost={data.totals.cost} />
+                    {data.totals.excludesUnratedWork && (
+                      <span className="block text-body-sm font-normal text-ink-muted">Work without a BDT rate counted as 0</span>
+                    )}
+                  </>
+                ),
+              },
+            } : undefined}
             onPageChange={page => setQuery(current => ({ ...current, page }))}
             loading={state.status === 'loading'}
             emptyState={{ title: 'No tasks with logged work', description: 'Choose a different date range or change the filters.' }}

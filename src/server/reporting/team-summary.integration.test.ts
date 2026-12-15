@@ -32,6 +32,11 @@ it('combines all work filters and exports the same rows and daily exception tota
   expect(report.totals).toMatchObject({
     activeMinutes: 180, billableMinutes: 180, tasks: 1, completed: 1, underTimeMinutes: 0, overtimeMinutes: 0,
   });
+  expect(report.rows[0].days).toMatchObject([
+    { date: '2026-09-02', activeMinutes: 180, breakMinutes: 60, totalMinutes: 240, status: 'complete' },
+  ]);
+  const employeePeriod = data(await getTeamSummary(app, { ...query, filters: { employee: [EMPLOYEE(3)] } }));
+  expect(employeePeriod.rows[0].days.map(day => day.date)).toEqual(['2026-09-01', '2026-09-02', '2026-09-03']);
 
   await env.pool.execute("UPDATE time_entries SET active_minutes=60 WHERE id='a0000000-0000-4000-8000-000000000001'");
   expect(data(await getTeamSummary(app, query)).totals).toMatchObject({
@@ -51,6 +56,20 @@ it('combines all work filters and exports the same rows and daily exception tota
   expect(summary.getCell('H6').value).toEqual(new Date(Date.UTC(1899, 11, 30, 3)));
   expect(summary.getCell('H6').numFmt).toBe('[h]:mm');
   expect(book.getWorksheet('Filters')?.getSheetValues().flat()).toContain('Summary test client');
+  const daily = book.getWorksheet(overtime.rows[0].employee)!;
+  expect(book.worksheets.map(sheet => sheet.name)).toEqual(['Team Summary', overtime.rows[0].employee, 'Filters']);
+  expect(daily.getCell('A4').value).toEqual(new Date('2026-09-02T00:00:00Z'));
+  expect(daily.getCell('B4').value).toEqual(summary.getCell('B6').value);
+  expect(daily.getCell('F4').value).toEqual(summary.getCell('H6').value);
+  expect(daily.getCell('G4').text).toBe('Overtime');
+
+  const repeatedName = 'Team Summary';
+  const repeatedBook = new ExcelJS.Workbook();
+  await repeatedBook.xlsx.load((await teamSummaryWorkbook({
+    ...overtime, rows: [{ ...overtime.rows[0], employee: repeatedName },
+      { ...overtime.rows[0], employeeId: 'another', employee: `${repeatedName}[]` }],
+  })).buffer);
+  expect(repeatedBook.worksheets.map(sheet => sheet.name)).toEqual(['Team Summary', 'Team Summary (2)', 'Team Summary (3)', 'Filters']);
 });
 
 it('rejects report and filter requests from outside the Super Administrator role', async () => {

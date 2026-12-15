@@ -35,11 +35,11 @@ export class BackendTimesheetService implements TimesheetService {
         employeeId: string;
         date: string;
     }): Promise<Result<TimesheetDayView>> {
-        const result = await this.application.day(input.employeeId, input.date);
+        const result = await this.application.day(input.employeeId, input.date, 'self_timesheet');
         if (result.status !== 'success')
             return result;
         const { summary: s, context: c, actor } = result.data;
-        const canEdit = actor.employeeId === input.employeeId && !actor.roles.includes('management') && !s.isLocked;
+        const canEdit = actor.employeeId === input.employeeId && !actor.roles.includes('management') && !s.isLocked && !c.policyUnassigned;
         const remarks = await this.application.listRemarks(input.employeeId);
         if (remarks.status !== 'success')
             return remarks;
@@ -80,13 +80,13 @@ export class BackendTimesheetService implements TimesheetService {
                     canDelete: canEdit && !isHistoricalClockEntry,
                 };
             }),
-            breakEntry: { duration: toDurationView(s.breakMinutes), isOverridden: c.breakOverrideMinutes !== null, overrideReason: c.breakReason, canOverride: !s.isLocked && hasPermission(actor, 'time.break.override') && !actor.roles.includes('management') },
+            breakEntry: { duration: toDurationView(s.breakMinutes), isOverridden: c.breakOverrideMinutes !== null, overrideReason: c.breakReason, canOverride: !s.isLocked && !c.policyUnassigned && hasPermission(actor, 'time.break.override') && !actor.roles.includes('management') },
             divisionContributions: s.divisionContributions.map((item) => { const d = c.divisions.find((d) => d.id === item.divisionId)!; return { division: { id: d.id, name: d.name, code: d.code, isRestricted: d.isRestricted }, active: toDurationView(item.activeMinutes), sharePercent: s.activeMinutes ? Math.round(item.activeMinutes * 100 / s.activeMinutes) : 0 }; }),
             remarks: remarks.data.filter((r) => r.relatedRecord.type === 'timesheet' && r.relatedRecord.workDate === input.date).map((r) => ({ id: r.id, author: ref(r.authorEmployeeId), employee: ref(r.employeeId), message: r.message, createdAtLabel: formatDate(r.createdAt), state: r.state, stateLabel: r.state, isCorrectionRequest: r.isCorrectionRequest, relatedLabel: formatDate(input.date), relatedHref: `/timesheets/${input.date}`, responseCount: r.responses.length, href: `/remarks/${r.id}` })),
-            exemption: s.exemption ? { kind: s.exemption, label: s.exemption } : null, canAddEntry: canEdit, lockedReason: s.isLocked ? 'This period has been verified by HR.' : null, policyVersion: s.policyVersion, timezone: s.timezone });
+            exemption: s.exemption ? { kind: s.exemption, label: s.exemption } : null, canAddEntry: canEdit, lockedReason: s.isLocked ? 'This period has been verified by HR.' : null, ...(c.policyUnassigned ? { policyUnassigned: true } : {}), policyVersion: s.policyVersion, timezone: s.timezone });
     }
     private async periodRows(employeeId: string, from: string, to: string, mode?: 'scoped' | 'selected_range') {
-        const result = await this.application.mapDays(employeeId, from, to, ({ summary, context }) => ({ summary, row: row(summary, context) }), mode);
+        const result = await this.application.mapDays(employeeId, from, to, ({ summary, context }) => ({ summary, row: row(summary, context) }), mode, 'self_timesheet');
         if (result.status !== 'success') return result;
         return success({ summaries: result.data.map(day => day.summary), rows: result.data.map(day => day.row) });
     }

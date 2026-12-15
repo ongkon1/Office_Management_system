@@ -176,7 +176,7 @@ export function DayView({
               </Badge>
             )}
             <span className="text-caption text-ink-subtle">
-              Policy v{day.policyVersion} · {day.timezone}
+              {day.policyUnassigned && day.policyVersion === 0 ? 'Standard schedule' : `Policy v${day.policyVersion}`} · {day.timezone}
             </span>
           </>
         }
@@ -221,6 +221,12 @@ export function DayView({
       </div>
 
       <div className="mt-5 flex flex-col gap-5">
+        {day.policyUnassigned && (
+          <Alert tone="info" title="Timesheet is read-only">
+            {day.policyVersion === 0 ? 'This view uses the standard work schedule. ' : ''}
+            A work policy must be assigned to change work logs for this day.
+          </Alert>
+        )}
         {day.lockedReason && (
           <Alert tone="warning" title="This period is verified and locked">
             {day.lockedReason}

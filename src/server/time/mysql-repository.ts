@@ -8,12 +8,21 @@ import { hasPermission, type ActorPolicyContext } from '@/server/authorization/p
 import { listedEmployee, listedEmployeeExists } from '@/server/authorization/employee-visibility';
 import { redactProtected } from '@/server/security/redaction';
 import type { DayContext, StoredEntry, StoredPeriod, TimeAudit, TimeRepository } from './ports';
+import { BUSINESS_TIMEZONE } from '@/lib/business-date';
 type Row = RowDataPacket & Record<string, unknown>;
 const json = <T>(value: unknown, fallback: T): T => value == null ? fallback : typeof value === 'string' ? JSON.parse(value) as T : value as T;
 const iso = (value: unknown): string => value instanceof Date ? value.toISOString() : String(value).replace(' ', 'T') + (String(value).includes('T') ? '' : 'Z');
 const date = (value: unknown): string => value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 const sqlDate = (value: string | null) => value ? new Date(value) : null;
 const provenance = (r: Row) => ({ createdAt: iso(r.created_at), updatedAt: iso(r.updated_at ?? r.created_at), createdBy: { userId: String(r.created_by_user_id ?? ''), displayName: 'Employee' }, updatedBy: { userId: String(r.updated_by_user_id ?? r.created_by_user_id ?? ''), displayName: 'Employee' } });
+const standardReadSchedule: WorkPolicy = {
+    id: 'standard-display-schedule', name: 'Standard schedule', version: 0, effectiveFrom: '1970-01-01', effectiveTo: null,
+    requiredActiveMinutes: 420, recognizedBreakMinutes: 60, requiredTotalMinutes: 480,
+    overtimeThresholdMinutes: 480, criticalThresholdMinutes: 720,
+    workingWeekdays: [7, 1, 2, 3, 4], businessTimezone: BUSINESS_TIMEZONE,
+    createdAt: '1970-01-01T00:00:00Z', updatedAt: '1970-01-01T00:00:00Z',
+    createdBy: { userId: '', displayName: 'System' }, updatedBy: { userId: '', displayName: 'System' },
+};
 export class MysqlTimeRepository implements TimeRepository {
     constructor(private readonly pool: Pool, private readonly connection?: PoolConnection) { }
     private get db() { return this.connection ?? this.pool; }
@@ -47,7 +56,7 @@ export class MysqlTimeRepository implements TimeRepository {
         return (await this.rows("SELECT event_id,reason,occurred_at,before_protected,after_protected FROM audit_events WHERE resource_type='time' AND resource_id=? AND action IN ('time.correct','period.amend') ORDER BY occurred_at DESC,event_id", [id])).map(r => ({ id: String(r.event_id), reason: String(r.reason ?? ''), changedAt: iso(r.occurred_at), before: json<StoredEntry>(r.before_protected, {} as StoredEntry), after: json<StoredEntry>(r.after_protected, {} as StoredEntry) }));
     }
     async entry(id: string) { const r = (await this.rows('SELECT t.*,p.version_number FROM time_entries t JOIN policy_versions p ON p.id=t.policy_version_id WHERE t.id=?', [id]))[0]; return r ? mapEntry(r) : null; }
-    async context(employeeId: string, workDate: string, pinnedPolicyId?: string): Promise<DayContext | null> {
+    async context(employeeId: string, workDate: string, pinnedPolicyId?: string, options?: { allowUnassignedPolicy?: boolean }): Promise<DayContext | null> {
         const employee = (await this.rows(`SELECT e.id FROM employees e WHERE e.id=? AND (e.hire_date IS NULL OR e.hire_date<=?) AND ${listedEmployee('e')}`, [employeeId, workDate]))[0];
         if (!employee)
             return null;
@@ -61,11 +70,18 @@ export class MysqlTimeRepository implements TimeRepository {
       AND pv.effective_from<=? AND (pv.effective_to IS NULL OR pv.effective_to>=?)
       AND (wp.employee_id=? OR (wp.employee_id IS NULL AND (wp.division_id IS NULL OR wp.division_id IN (SELECT division_id FROM employee_division_assignments WHERE employee_id=? AND is_primary=TRUE AND is_active=TRUE AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)))))
       ORDER BY (wp.employee_id IS NOT NULL) DESC,(wp.division_id IS NOT NULL) DESC,wp.effective_from DESC,pv.version_number DESC LIMIT 1`, [workDate, workDate, workDate, workDate, employeeId, employeeId, workDate, workDate]);
-        const p = policies[0];
-        if (!p)
+        const policyUnassigned = !policies[0];
+        if (policyUnassigned && (pinned || !options?.allowUnassignedPolicy))
             return null;
-        const config = json<Record<string, unknown>>(p.configuration, {});
-        const policy: WorkPolicy = { ...provenance(p), id: String(p.id), version: Number(p.version_number), name: String(p.policy_key), effectiveFrom: date(p.effective_from), effectiveTo: p.effective_to ? date(p.effective_to) : null, requiredActiveMinutes: Number(p.required_active_minutes), recognizedBreakMinutes: Number(p.recognized_break_minutes), requiredTotalMinutes: Number(p.scheduled_minutes), overtimeThresholdMinutes: Number(config.overtimeThresholdMinutes ?? 480), criticalThresholdMinutes: Number(p.overtime_limit_minutes), workingWeekdays: json<number[]>(config.workingWeekdays, [7, 1, 2, 3, 4]), businessTimezone: String(p.timezone) };
+        // Prefer the policy used by a saved day if its original assignment has ended.
+        const recordedPolicy = policyUnassigned && stored
+            ? (await this.rows('SELECT * FROM policy_versions WHERE id=?', [String(stored.policy_version_id)]))[0]
+            : undefined;
+        const p = policies[0] ?? recordedPolicy;
+        const config = json<Record<string, unknown>>(p?.configuration, {});
+        const policy: WorkPolicy = p
+            ? { ...provenance(p), id: String(p.id), version: Number(p.version_number), name: String(p.policy_key), effectiveFrom: date(p.effective_from), effectiveTo: p.effective_to ? date(p.effective_to) : null, requiredActiveMinutes: Number(p.required_active_minutes), recognizedBreakMinutes: Number(p.recognized_break_minutes), requiredTotalMinutes: Number(p.scheduled_minutes), overtimeThresholdMinutes: Number(config.overtimeThresholdMinutes ?? 480), criticalThresholdMinutes: Number(p.overtime_limit_minutes), workingWeekdays: json<number[]>(config.workingWeekdays, [7, 1, 2, 3, 4]), businessTimezone: String(p.timezone) }
+            : standardReadSchedule;
         if (!(stored?.calculation_context_json && (period?.status==='verified'||period?.status==='amended')) && config.crossMidnight && config.crossMidnight !== 'attribute_to_start_date')
             throw new Error('Unsupported cross-midnight policy');
         const weekly = await this.rows('SELECT weekday FROM weekly_holidays WHERE is_active=TRUE AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?) AND (division_id IS NULL OR division_id IN(SELECT division_id FROM employee_division_assignments WHERE employee_id=? AND is_active=TRUE AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)))', [workDate,workDate,employeeId,workDate,workDate]);
@@ -90,7 +106,7 @@ export class MysqlTimeRepository implements TimeRepository {
         const dailyBreak = (await this.rows("SELECT minutes,reason FROM daily_breaks WHERE employee_id=? AND work_date=? AND source='override'", [employeeId, workDate]))[0];
         const wfh = (await this.rows("SELECT id FROM wfh_requests WHERE employee_id=? AND wfh_date=? AND status='approved' LIMIT 1", [employeeId, workDate])).length > 0;
         const frozen = (period?.status === 'verified' || period?.status === 'amended') ? json<Partial<DayContext>>(stored?.calculation_context_json, {}) : {};
-        return { policy: appliedPolicy, policyId: String(p.id), entries, effectiveDivisionIds: assignments.map((a) => String(a.division_id)), divisions, projects, tasks, leave: leave ? { portion: leave.portion === 'full_day' ? 'full_day' : 'half_day', leaveType: String(leave.leave_type_id) } : null, holidayName: holiday ? String(holiday.name) : null, approvedWfh: wfh, breakOverrideMinutes: dailyBreak ? Number(dailyBreak.minutes) : null, breakReason: dailyBreak?.reason ? String(dailyBreak.reason) : null, period, snapshot: json<DailySummary | null>(stored?.snapshot_json, null), ...frozen };
+        return { policy: appliedPolicy, policyId: policy.id, entries, effectiveDivisionIds: assignments.map((a) => String(a.division_id)), divisions, projects, tasks, leave: leave ? { portion: leave.portion === 'full_day' ? 'full_day' : 'half_day', leaveType: String(leave.leave_type_id) } : null, holidayName: holiday ? String(holiday.name) : null, approvedWfh: wfh, breakOverrideMinutes: dailyBreak ? Number(dailyBreak.minutes) : null, breakReason: dailyBreak?.reason ? String(dailyBreak.reason) : null, period, snapshot: json<DailySummary | null>(stored?.snapshot_json, null), ...frozen, ...(policyUnassigned ? { policyUnassigned } : {}) };
     }
     async saveEntry(e: StoredEntry, expectedVersion?: number) {
         const values = [e.employeeId, e.workDate, e.divisionId, e.projectId, e.taskId, e.policyId, e.timezone, e.entryMethod, e.workLocation, sqlDate(e.startTime), sqlDate(e.endTime), e.activeMinutes, e.workDescription, e.completedWork, e.supportingLink, e.overtimeReason, e.criticalExplanation, e.state, e.isActive, JSON.stringify(e.attachmentIds), e.crossMidnightGroupId, e.version, e.updatedBy.userId];

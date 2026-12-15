@@ -22,6 +22,16 @@ const querySchema = z.strictObject({
   page: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
 });
 const PAGE_SIZE = 25;
+/** Upper bound for one Excel export, so a very wide filter cannot exhaust the server. */
+export const TASK_REPORT_EXPORT_LIMIT = 10_000;
+
+export interface TaskReportOptions {
+  /**
+   * Return every matching task in one result instead of one screen page.
+   * Used only by the Excel export; the screen always reads one page.
+   */
+  readonly allRows?: boolean;
+}
 
 function options(items: readonly (TaskReportOption | null)[]) {
   const distinct = new Map<string, TaskReportOption>();
@@ -31,7 +41,11 @@ function options(items: readonly (TaskReportOption | null)[]) {
   return [...distinct.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-export async function getTaskReport(app: ReportApplication, raw: unknown): Promise<Result<TaskReportView>> {
+export async function getTaskReport(
+  app: ReportApplication,
+  raw: unknown,
+  { allRows = false }: TaskReportOptions = {},
+): Promise<Result<TaskReportView>> {
   const actor = await app.actor();
   if (!actor || !TASK_REPORT_ROLES.some(role => actor.roles.includes(role))) return denied;
 
@@ -87,16 +101,25 @@ export async function getTaskReport(app: ReportApplication, raw: unknown): Promi
       (!filters.projectId || task.project.id === filters.projectId) &&
       (!filters.clientId || task.client?.id === filters.clientId),
     );
-    const totalPages = Math.ceil(matching.length / PAGE_SIZE);
-    const page = Math.min(filters.page, Math.max(1, totalPages));
-    const selected = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-    const byTask = new Map<string, { employeeId: string; projectId: string; on: string; activeMinutes: number }[]>();
-    if (selected.length) {
+    if (allRows && matching.length > TASK_REPORT_EXPORT_LIMIT) {
+      await db.commit();
+      return invalid('request', `This export would contain more than ${TASK_REPORT_EXPORT_LIMIT.toLocaleString('en-US')} tasks. Narrow the filters or the date range.`);
+    }
+    const pageSize = allRows ? Math.max(1, matching.length) : PAGE_SIZE;
+    const totalPages = Math.ceil(matching.length / pageSize);
+    const page = allRows ? 1 : Math.min(filters.page, Math.max(1, totalPages));
+    const selected = matching.slice((page - 1) * pageSize, page * pageSize);
+    type WorkLine = { employeeId: string; projectId: string; on: string; activeMinutes: number };
+    const byTask = new Map<string, WorkLine[]>();
+    if (matching.length) {
+      // Every matching task, not only this page, because the totals cover them all.
+      const matchingIds = new Set(matching.map(task => task.id));
       const work = await repo.rows(`SELECT t.id task_id,te.employee_id,te.work_date,te.active_minutes,
         COALESCE(te.project_id,t.project_id) rate_project_id
-        ${source} AND t.id IN (${selected.map(() => '?').join(',')})`, [from, to, ...selected.map(task => task.id)]);
+        ${source}`, [from, to]);
       for (const entry of work) {
         const id = String(entry.task_id);
+        if (!matchingIds.has(id)) continue;
         const log = { employeeId: String(entry.employee_id), projectId: String(entry.rate_project_id),
           on: date(entry.work_date), activeMinutes: Number(entry.active_minutes) };
         const group = byTask.get(id);
@@ -105,49 +128,68 @@ export async function getTaskReport(app: ReportApplication, raw: unknown): Promi
       }
     }
 
-    const periods = canSeeCost && !canSeeUnverifiedCost && selected.length ? await repo.time.periods() : [];
+    const periods = canSeeCost && !canSeeUnverifiedCost && matching.length ? await repo.time.periods() : [];
     const rates = new Map<string, Awaited<ReturnType<ReportApplication['rate']>>>();
-    const rows: TaskReportRow[] = [];
-    for (const task of selected) {
-      const work = byTask.get(task.id) ?? [];
-      const total = sumActiveMinutes(work);
-      let cost: TaskReportRow['cost'] = { visible: false, reason: 'permission_required' };
-      if (canSeeCost) {
-        const hasUnverified = !canSeeUnverifiedCost && work.some(entry => entry.activeMinutes > 0 &&
-          !periods.some(period => ['verified', 'amended'].includes(period.status) && period.startDate <= entry.on && entry.on <= period.endDate));
-        if (hasUnverified) {
-          cost = { visible: false, reason: 'unverified' };
-        } else {
-          const rated: RatedLine[] = [];
-          let missingRate = false;
-          for (const entry of work) {
-            if (entry.activeMinutes === 0) continue;
-            const key = `${entry.employeeId}:${entry.projectId}:${entry.on}`;
-            if (!rates.has(key)) rates.set(key, await app.rate(repo, entry.employeeId, entry.projectId, entry.on));
-            const rate = rates.get(key);
-            if (rate?.currency !== 'BDT') {
-              missingRate = true;
-              break;
-            }
-            rated.push({ hourlyRate: rate, minutes: entry.activeMinutes });
-          }
-          if (missingRate) {
-            cost = { visible: false, reason: 'not_recorded' };
-          } else {
-            const value = costOfRatedMinutes(rated);
-            cost = { visible: true, value, display: formatMoney(value), compact: formatMoneyCompact(value) };
-          }
+    /**
+     * One task's cost, plus its rated lines so the total can be rounded once
+     * over all of them. Work without a BDT rate makes the task's own cost
+     * "not configured", but its rated lines still reach the total.
+     */
+    async function costOf(work: readonly WorkLine[]): Promise<{ cost: TaskReportRow['cost']; rated: RatedLine[] }> {
+      if (!canSeeCost) return { cost: { visible: false, reason: 'permission_required' }, rated: [] };
+      const hasUnverified = !canSeeUnverifiedCost && work.some(entry => entry.activeMinutes > 0 &&
+        !periods.some(period => ['verified', 'amended'].includes(period.status) && period.startDate <= entry.on && entry.on <= period.endDate));
+      if (hasUnverified) return { cost: { visible: false, reason: 'unverified' }, rated: [] };
+      const rated: RatedLine[] = [];
+      let missingRate = false;
+      for (const entry of work) {
+        if (entry.activeMinutes === 0) continue;
+        const key = `${entry.employeeId}:${entry.projectId}:${entry.on}`;
+        if (!rates.has(key)) rates.set(key, await app.rate(repo, entry.employeeId, entry.projectId, entry.on));
+        const rate = rates.get(key);
+        if (rate?.currency !== 'BDT') {
+          missingRate = true;
+          continue;
         }
+        rated.push({ hourlyRate: rate, minutes: entry.activeMinutes });
       }
-      rows.push({ ...task, spent: toDurationView(total), cost });
+      if (missingRate) return { cost: { visible: false, reason: 'not_recorded' }, rated };
+      const value = costOfRatedMinutes(rated);
+      return { cost: { visible: true, value, display: formatMoney(value), compact: formatMoneyCompact(value) }, rated };
     }
+
+    const costs = new Map<string, Awaited<ReturnType<typeof costOf>>>();
+    for (const task of matching) costs.set(task.id, await costOf(byTask.get(task.id) ?? []));
+    const rows: TaskReportRow[] = selected.map(task => ({
+      ...task,
+      spent: toDurationView(sumActiveMinutes(byTask.get(task.id) ?? [])),
+      cost: costs.get(task.id)!.cost,
+    }));
+
+    // Restricted and unverified cost hide the total: a sum must not reveal them.
+    // Work without a BDT rate counts as zero, and the total says so.
+    const taskCosts = [...costs.values()].map(item => item.cost);
+    const excludesUnratedWork = taskCosts.some(cost => !cost.visible && cost.reason === 'not_recorded');
+    let totalCost: TaskReportRow['cost'];
+    if (!canSeeCost) totalCost = { visible: false, reason: 'permission_required' };
+    else if (taskCosts.some(cost => !cost.visible && cost.reason === 'unverified')) totalCost = { visible: false, reason: 'unverified' };
+    else {
+      // Rounded once over every rated line, never by adding already-rounded task costs.
+      const value = costOfRatedMinutes([...costs.values()].flatMap(item => item.rated));
+      totalCost = { visible: true, value, display: formatMoney(value), compact: formatMoneyCompact(value) };
+    }
+    const totals = {
+      spent: toDurationView(sumActiveMinutes(matching.flatMap(task => byTask.get(task.id) ?? []))),
+      cost: totalCost,
+      excludesUnratedWork: totalCost.visible && excludesUnratedWork,
+    };
     await db.commit();
     return success({
-      range: { from, to }, rows,
+      range: { from, to }, rows, totals,
       assignees: options(tasks.map(task => task.assignee)),
       projects: options(tasks.map(task => task.project)),
       clients: options(tasks.map(task => task.client)),
-      pageInfo: { page, pageSize: PAGE_SIZE, totalItems: matching.length, totalPages,
+      pageInfo: { page, pageSize, totalItems: matching.length, totalPages,
         hasPreviousPage: page > 1, hasNextPage: page < totalPages },
     });
   } catch (error) {
