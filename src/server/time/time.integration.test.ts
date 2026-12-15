@@ -93,22 +93,44 @@ describe('Modify B2 authoritative work-log workflows', () => {
         expect(result).toMatchObject({ status: 'success', data: { days: [{ date: '2025-12-31' }, { date: '2026-01-01' }, { date: '2026-01-02' }] } });
     });
 
-    it('shows own timesheet with recorded or standard schedule when no work policy is assigned', async () => {
+    it('keeps the timesheet usable when no work policy is assigned, using an existing policy version', async () => {
         await pool.execute("UPDATE work_policies SET is_active=FALSE WHERE id='61000000-0000-4000-8000-000000000001'");
         try {
             const service = new BackendTimesheetService(app);
-            expect(await service.getDay({ employeeId, date: '2026-09-02' })).toMatchObject({
-                status: 'success', data: { policyUnassigned: true, policyVersion: 1, canAddEntry: false,
-                    summary: { active: { minutes: 420 }, total: { minutes: 480 } }, entries: expect.any(Array) },
-            });
+            // A saved day keeps the policy it was calculated with, and stays editable.
+            const saved = await service.getDay({ employeeId, date: '2026-09-02' });
+            expect(saved).toMatchObject({ status: 'success', data: { policyVersion: 1, canAddEntry: true,
+                summary: { active: { minutes: 420 }, total: { minutes: 480 } }, entries: expect.any(Array) } });
+            expect(saved.status === 'success' && saved.data.policyUnassigned).toBeFalsy();
+            // An empty day uses the organisation's policy version and accepts work.
             expect(await service.getDay({ employeeId, date: '2026-09-03' })).toMatchObject({
-                status: 'success', data: { policyUnassigned: true, policyVersion: 0, canAddEntry: false,
+                status: 'success', data: { policyVersion: 1, canAddEntry: true,
                     summary: { active: { minutes: 0 }, requiredActive: { minutes: 420 }, status: { status: 'missing' } } },
             });
+            const logged = await create('2026-10-05', 60);
+            expect(logged.status, JSON.stringify(logged)).toBe('success');
+            const [rows] = await pool.query<RowDataPacket[]>("SELECT policy_version_id FROM time_entries WHERE employee_id=? AND work_date='2026-10-05' AND is_active=TRUE", [employeeId]);
+            expect(rows.map(row => row.policy_version_id)).toEqual(['60000000-0000-4000-8000-000000000001']);
+            // HR, Team Lead and report reads use the same context without the self-view option.
+            expect(await repository.context(employeeId, '2026-09-03')).toMatchObject({ policyId: '60000000-0000-4000-8000-000000000001' });
+            // Authorization is unchanged: an unknown employee is still not found.
             expect(await service.getDay({ employeeId: 'unknown', date: '2026-09-03' })).toMatchObject({ status: 'not_found' });
-            expect(await create('2026-09-03')).toMatchObject({ status: 'not_found' });
         } finally {
             await pool.execute("UPDATE work_policies SET is_active=TRUE WHERE id='61000000-0000-4000-8000-000000000001'");
+        }
+    });
+
+    it('prefers an assigned work policy over the fallback', async () => {
+        const special = randomUUID(), binding = randomUUID();
+        await pool.execute("INSERT INTO policy_versions(id,policy_key,version_number,effective_from,timezone,required_active_minutes,recognized_break_minutes,scheduled_minutes,overtime_limit_minutes,configuration) VALUES(?,'fallback-test',1,'2026-01-01','Asia/Dhaka',360,60,420,720,JSON_OBJECT('crossMidnight','attribute_to_start_date'))", [special]);
+        try {
+            // Unassigned, the special version is never chosen over the one in active use.
+            expect(await repository.context(employeeId, '2026-09-03')).toMatchObject({ policyId: '60000000-0000-4000-8000-000000000001' });
+            await pool.execute("INSERT INTO work_policies(id,employee_id,policy_version_id,effective_from) VALUES(?,?,?,'2026-01-01')", [binding, employeeId, special]);
+            expect(await repository.context(employeeId, '2026-09-03')).toMatchObject({ policyId: special, policy: { requiredActiveMinutes: 360 } });
+        } finally {
+            await pool.execute('DELETE FROM work_policies WHERE id=?', [binding]);
+            await pool.execute('DELETE FROM policy_versions WHERE id=?', [special]);
         }
     });
 

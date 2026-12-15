@@ -65,19 +65,33 @@ export class MysqlTimeRepository implements TimeRepository {
         const period = periods.find((p) => p.startDate <= workDate && p.endDate >= workDate) ?? null;
         const stored = (await this.rows('SELECT snapshot_json,calculation_context_json,policy_version_id FROM daily_summaries WHERE employee_id=? AND work_date=?', [employeeId, workDate]))[0];
         const pinned = pinnedPolicyId ?? ((period?.status === 'verified' || period?.status === 'amended') && stored ? String(stored.policy_version_id) : null);
-        const policies = pinned ? await this.rows('SELECT * FROM policy_versions WHERE id=?', [pinned]) : await this.rows(`SELECT pv.* FROM work_policies wp JOIN policy_versions pv ON pv.id=wp.policy_version_id
+        let policies = pinned ? await this.rows('SELECT * FROM policy_versions WHERE id=?', [pinned]) : await this.rows(`SELECT pv.* FROM work_policies wp JOIN policy_versions pv ON pv.id=wp.policy_version_id
       WHERE wp.is_active=TRUE AND wp.effective_from<=? AND (wp.effective_to IS NULL OR wp.effective_to>=?)
       AND pv.effective_from<=? AND (pv.effective_to IS NULL OR pv.effective_to>=?)
       AND (wp.employee_id=? OR (wp.employee_id IS NULL AND (wp.division_id IS NULL OR wp.division_id IN (SELECT division_id FROM employee_division_assignments WHERE employee_id=? AND is_primary=TRUE AND is_active=TRUE AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)))))
       ORDER BY (wp.employee_id IS NOT NULL) DESC,(wp.division_id IS NOT NULL) DESC,wp.effective_from DESC,pv.version_number DESC LIMIT 1`, [workDate, workDate, workDate, workDate, employeeId, employeeId, workDate, workDate]);
+        if (!pinned && !policies[0]) {
+            // No work policy is assigned to this employee or their primary division.
+            // The timesheet must still work, so fall back to a policy version the
+            // organisation already has. A real version is required because every
+            // saved work log and daily summary references one.
+            // 1. The policy this employee's saved day was calculated with, so history stays reproducible.
+            if (stored) policies = await this.rows('SELECT * FROM policy_versions WHERE id=?', [String(stored.policy_version_id)]);
+            // 2. Otherwise the organisation's policy: effective on this date first, then the
+            //    timesheet period's policy, then one in active use, then the nearest version.
+            if (!policies[0]) policies = await this.rows(`SELECT pv.* FROM policy_versions pv ORDER BY
+                (pv.effective_from<=? AND (pv.effective_to IS NULL OR pv.effective_to>=?)) DESC,
+                (pv.id=?) DESC,
+                EXISTS(SELECT 1 FROM work_policies wp WHERE wp.policy_version_id=pv.id AND wp.is_active=TRUE AND wp.effective_from<=? AND (wp.effective_to IS NULL OR wp.effective_to>=?)) DESC,
+                (pv.effective_from<=?) DESC,
+                CASE WHEN pv.effective_from<=? THEN pv.effective_from END DESC,
+                pv.effective_from,pv.version_number DESC,pv.id LIMIT 1`, [workDate, workDate, period?.policyId ?? '', workDate, workDate, workDate, workDate]);
+        }
+        // Only when the database holds no policy version at all.
         const policyUnassigned = !policies[0];
         if (policyUnassigned && (pinned || !options?.allowUnassignedPolicy))
             return null;
-        // Prefer the policy used by a saved day if its original assignment has ended.
-        const recordedPolicy = policyUnassigned && stored
-            ? (await this.rows('SELECT * FROM policy_versions WHERE id=?', [String(stored.policy_version_id)]))[0]
-            : undefined;
-        const p = policies[0] ?? recordedPolicy;
+        const p = policies[0];
         const config = json<Record<string, unknown>>(p?.configuration, {});
         const policy: WorkPolicy = p
             ? { ...provenance(p), id: String(p.id), version: Number(p.version_number), name: String(p.policy_key), effectiveFrom: date(p.effective_from), effectiveTo: p.effective_to ? date(p.effective_to) : null, requiredActiveMinutes: Number(p.required_active_minutes), recognizedBreakMinutes: Number(p.recognized_break_minutes), requiredTotalMinutes: Number(p.scheduled_minutes), overtimeThresholdMinutes: Number(config.overtimeThresholdMinutes ?? 480), criticalThresholdMinutes: Number(p.overtime_limit_minutes), workingWeekdays: json<number[]>(config.workingWeekdays, [7, 1, 2, 3, 4]), businessTimezone: String(p.timezone) }
