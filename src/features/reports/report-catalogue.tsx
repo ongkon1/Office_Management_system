@@ -115,9 +115,10 @@ export function ReportCatalogue() {
         description="Every report available to your role, grouped by the area it covers."
         meta={<Badge tone="neutral">{total} reports</Badge>}
         actions={
-          <LinkButton variant="secondary" href="/reports/exports">
-            Export history
-          </LinkButton>
+          <>
+            {user?.roles.includes('super_admin') && <LinkButton variant="primary" href="/reports/team-summary">Team Summary</LinkButton>}
+            <LinkButton variant="secondary" href="/reports/exports">Export history</LinkButton>
+          </>
         }
       />
 

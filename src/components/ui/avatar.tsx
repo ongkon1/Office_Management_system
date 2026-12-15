@@ -1,3 +1,5 @@
+'use client';
+
 import * as React from 'react';
 import { cn } from '@/lib/cn';
 import { initialsOf } from '@/lib/format';
@@ -23,6 +25,7 @@ export interface AvatarProps {
  * it, so the image carries an empty alt and the name is exposed via the title.
  */
 export function Avatar({ name, src, size = 'md', className }: AvatarProps) {
+  const [failedSource, setFailedSource] = React.useState<string | null>(null);
   return (
     <span
       title={name}
@@ -33,13 +36,14 @@ export function Avatar({ name, src, size = 'md', className }: AvatarProps) {
         className,
       )}
     >
-      {src ? (
-        // eslint-disable-next-line @next/next/no-img-element -- fixture avatars are remote/data URLs during the frontend milestone
+      {src && failedSource !== src ? (
+        // eslint-disable-next-line @next/next/no-img-element -- protected avatar URLs require the browser's session cookie
         <img
           src={src}
           alt=""
           loading="lazy"
           decoding="async"
+          onError={() => setFailedSource(src)}
           className="size-full object-cover"
         />
       ) : (

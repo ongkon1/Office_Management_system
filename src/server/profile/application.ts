@@ -19,12 +19,13 @@ export class BackendProfileService implements ProfileService {
   constructor(private readonly pool:Pool,private readonly sessionToken:string){this.auth=new AuthenticationService(new MysqlAuthenticationStore(pool));}
   private async owns(userId:string){const session=await this.auth.validateSession(this.sessionToken);return session.status==='success'&&session.data.userId===userId;}
   private async read(userId:string):Promise<Result<OwnProfileView>>{
-    const [rows]=await this.pool.execute<ProfileRow[]>(`SELECT u.id user_id,e.employee_code,e.display_name,u.email,e.phone,e.job_title,e.normal_work_mode,
+    const [rows]=await this.pool.execute<ProfileRow[]>(`SELECT u.id user_id,COALESCE(e.employee_code,u.employee_identifier,'') employee_code,
+      COALESCE(e.display_name,u.name) display_name,u.email,e.phone,e.job_title,COALESCE(e.normal_work_mode,'office') normal_work_mode,
       MAX(CASE WHEN a.is_primary=TRUE THEN a.division_id END) primary_division_id,COUNT(DISTINCT a.division_id) division_count,up.density
-      FROM users u JOIN employees e ON e.user_id=u.id LEFT JOIN employee_division_assignments a ON a.employee_id=e.id AND a.is_active=TRUE
+      FROM users u LEFT JOIN employees e ON e.user_id=u.id LEFT JOIN employee_division_assignments a ON a.employee_id=e.id AND a.is_active=TRUE
       AND a.effective_from<=CURRENT_DATE AND (a.effective_to IS NULL OR a.effective_to>=CURRENT_DATE)
       LEFT JOIN user_preferences up ON up.user_id=u.id WHERE u.id=? AND u.status='active'
-      GROUP BY u.id,e.employee_code,e.display_name,u.email,e.phone,e.job_title,e.normal_work_mode,up.density`,[userId]);
+      GROUP BY u.id,u.employee_identifier,u.name,e.employee_code,e.display_name,u.email,e.phone,e.job_title,e.normal_work_mode,up.density`,[userId]);
     const row=rows[0];if(!row)return absent();return success({userId:row.user_id,employeeCode:row.employee_code,fullName:row.display_name,email:row.email,phone:row.phone??'',designation:row.job_title??'',primaryDivisionId:row.primary_division_id??'',divisionCount:Number(row.division_count),normalWorkMode:row.normal_work_mode,density:row.density??'comfortable'});
   }
   async getOwnProfile(userId:string){if(!await this.owns(userId))return absent();return this.read(userId);}

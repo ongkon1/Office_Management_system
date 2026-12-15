@@ -24,6 +24,7 @@ export interface ReportDay {
     employee: string;
     date: string;
     summary: DailySummary;
+    originalSummary: DailySummary;
     context: DayContext;
     overtimeMinutes: number;
 }
@@ -106,14 +107,17 @@ export class ReportApplication {
         return success(q);
     }
     /** A bounded employee/date scan. Source reads use the existing period lock and one snapshot transaction. */
-    async collect(repo: HrRepository, q: ReportQuery): Promise<Result<ReportDay[]>> {
+    async collect(repo: HrRepository, q: ReportQuery, selection?: {
+        actor: ActorPolicyContext;
+        includesEntry?: (entry: DayContext['entries'][number]) => boolean;
+    }): Promise<Result<ReportDay[]>> {
         const days: ReportDay[] = [];
         const { from, to } = q.dateRange!;
         const employees = await repo.rows(`SELECT e.id,e.display_name,e.employment_type,e.hire_date FROM employees e WHERE ${listedEmployee('e')} ORDER BY e.id`);
         const time = new TimeApplication(repo.time, this.requests.resolveActor, this.requests.now);
         let examined = 0, sourceBytes = 0;
         for (let on = from; on <= to; on = addDays(on, 1)) {
-            const actor = await this.requests.resolveActor(on);
+            const actor = selection?.actor.roles.includes('super_admin') ? selection.actor : await this.requests.resolveActor(on);
             if (!actor)
                 return denied;
             for (const e of employees) {
@@ -149,9 +153,10 @@ export class ReportApplication {
                     continue;
                 if (q.wfhOnly !== undefined && (original.attendance === 'wfh') !== q.wfhOnly)
                     continue;
-                const entries = c.entries.filter(e => e.isActive && e.state !== 'draft' && matches(q.divisionIds, e.divisionId) && matches(q.projectIds, e.projectId) && matches(q.taskIds, e.taskId) && matches(q.workLocations, e.workLocation) && matches(q.recordStatuses, e.state));
-                const filtered = q.divisionIds !== undefined || q.projectIds !== undefined || q.taskIds !== undefined || q.workLocations !== undefined || q.recordStatuses !== undefined;
-                if (filtered && !entries.length && (q.projectIds !== undefined || q.taskIds !== undefined || q.workLocations !== undefined || q.recordStatuses !== undefined || c.entries.some(e => e.state !== 'draft')))
+                const includesEntry = selection?.includesEntry;
+                const entries = c.entries.filter(e => e.isActive && e.state !== 'draft' && matches(q.divisionIds, e.divisionId) && matches(q.projectIds, e.projectId) && matches(q.taskIds, e.taskId) && matches(q.workLocations, e.workLocation) && matches(q.recordStatuses, e.state) && (!includesEntry || includesEntry(e)));
+                const filtered = includesEntry !== undefined || q.divisionIds !== undefined || q.projectIds !== undefined || q.taskIds !== undefined || q.workLocations !== undefined || q.recordStatuses !== undefined;
+                if (filtered && !entries.length && (includesEntry || q.projectIds !== undefined || q.taskIds !== undefined || q.workLocations !== undefined || q.recordStatuses !== undefined || c.entries.some(e => e.state !== 'draft')))
                     continue;
                 const summary = filtered ? time.summary(id, on, c, entries) : original;
                 // Classifications stay attached to the authorized local day; filters select work, not a new attendance policy.
@@ -161,7 +166,7 @@ export class ReportApplication {
                 sourceBytes += Buffer.byteLength(JSON.stringify(c));
                 if (sourceBytes > 32 * 1024 * 1024)
                     return invalid('dateRange', 'Reduce the date range or employee selection to keep report source data below 32 MiB.');
-                days.push({ employeeId: id, employee: String(e.display_name), date: on, summary: selected, context: { ...c, entries }, overtimeMinutes: aggregateSummaries([selected], c.policy.overtimeThresholdMinutes).overtimeMinutes });
+                days.push({ employeeId: id, employee: String(e.display_name), date: on, summary: selected, originalSummary: original, context: { ...c, entries }, overtimeMinutes: aggregateSummaries([selected], c.policy.overtimeThresholdMinutes).overtimeMinutes });
             }
         }
         return success(days);

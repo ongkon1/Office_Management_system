@@ -419,6 +419,12 @@ export function aggregateSummaries(
   };
 }
 
+/** The active and total requirements overlap, so use the larger shortfall. */
+export function underTimeMinutesForDay(summary: Pick<DailySummary, 'status' | 'remainingActiveMinutes' | 'requiredTotalMinutes' | 'totalMinutes'>): DurationMinutes {
+  if (summary.status !== 'under_time') return 0;
+  return Math.max(summary.remainingActiveMinutes, summary.requiredTotalMinutes - summary.totalMinutes);
+}
+
 /** Allocate a day's separate minutes once across its active contribution rows. */
 export function allocateMinutes(minutes: number, weights: readonly number[]): readonly number[] {
   if (!Number.isSafeInteger(minutes) || minutes < 0 || weights.some(w => !Number.isSafeInteger(w) || w < 0)) throw new Error('Invalid minute allocation');

@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { Check } from 'lucide-react';
+import { Camera, Check } from 'lucide-react';
 import { useAsync } from '@/lib/use-async';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -21,6 +21,7 @@ import { profileService as mockProfileService } from '@/services/runtime/profile
 import { useSession } from '@/features/access/session-provider';
 import type { OwnProfileView, UpdateOwnProfileInput } from '@/contracts/services';
 import { WORK_MODE_LABEL } from '@/lib/status';
+import { ProfilePhotoEditor } from './profile-photo-editor';
 
 /* -------------------------------------------------------------------------- */
 /* My Divisions (FE-0342)                                                     */
@@ -492,7 +493,8 @@ export function ProfileScreen({ userId }: { userId: string }) {
 
 function EditableProfile({ initialProfile }: { initialProfile: OwnProfileView }) {
   const toast = useToast();
-  const { refreshUser } = useSession();
+  const { refreshUser, user, updateAvatar } = useSession();
+  const [editingPhoto, setEditingPhoto] = React.useState(false);
   const [saved, setSaved] = React.useState(initialProfile);
   const [fullName, setFullName] = React.useState(initialProfile.fullName);
   const [email, setEmail] = React.useState(initialProfile.email);
@@ -569,19 +571,36 @@ function EditableProfile({ initialProfile }: { initialProfile: OwnProfileView })
 
       <div className="mt-5 flex flex-col gap-5">
         <Card>
-          <div className="flex items-center gap-4">
-            <Avatar name={saved.fullName} size="lg" />
-            <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-4">
+            <Avatar name={saved.fullName} src={user?.avatarUrl} size="lg" className="size-20" />
+            <div className="min-w-0 flex-1">
               <p className="text-h3 text-ink">{saved.fullName}</p>
-              <p className="text-body-sm text-ink-muted">{saved.designation}</p>
+              {saved.designation && <p className="text-body-sm text-ink-muted">{saved.designation}</p>}
               <p className="mt-1 text-caption text-ink-subtle">
-                {saved.employeeCode} · {saved.email}
+                {saved.employeeCode && `${saved.employeeCode} · `}{saved.email}
               </p>
             </div>
+            <Button
+              variant="secondary"
+              iconLeading={<Camera aria-hidden className="size-4" />}
+              onClick={() => setEditingPhoto(true)}
+            >
+              {user?.avatarUrl ? 'Change photo' : 'Add profile photo'}
+            </Button>
           </div>
         </Card>
+        {editingPhoto && (
+          <ProfilePhotoEditor
+            onClose={() => setEditingPhoto(false)}
+            onSaved={(url) => {
+              updateAvatar(saved.userId, url);
+              setEditingPhoto(false);
+              toast.show({ tone: 'success', title: 'Profile photo saved' });
+            }}
+          />
+        )}
 
-        <Card>
+        {user?.employeeId && <Card>
           <CardHeader
             title="Employment"
             description="Managed by HR. Contact them if something is wrong."
@@ -605,7 +624,7 @@ function EditableProfile({ initialProfile }: { initialProfile: OwnProfileView })
               <dd className="text-body-sm text-ink">{saved.divisionCount}</dd>
             </div>
           </dl>
-        </Card>
+        </Card>}
 
         <Card>
           <CardHeader title="Contact and preferences" as="h2" />
@@ -632,36 +651,35 @@ function EditableProfile({ initialProfile }: { initialProfile: OwnProfileView })
               />
             </Field>
 
-            <Field
-              label="Phone"
-              helperText="Visible to your Team Lead and HR."
-              error={fieldError('phone')}
-            >
-              <Input
-                name="phone"
-                type="tel"
-                autoComplete="tel"
-                value={phone}
-                onChange={(event) => setPhone(event.target.value)}
-              />
-            </Field>
-
-            <Field
-              label="Normal work mode"
-              helperText="The location pre-selected on new entries."
-              error={fieldError('normalWorkMode')}
-            >
-              <Select
-                value={workMode}
-                onChange={(event) =>
-                  setWorkMode(event.target.value as UpdateOwnProfileInput['normalWorkMode'])
-                }
-                options={Object.entries(WORK_MODE_LABEL).map(([value, label]) => ({
-                  value,
-                  label,
-                }))}
-              />
-            </Field>
+            {user?.employeeId && (
+              <>
+                <Field label="Phone" helperText="Visible to your Team Lead and HR." error={fieldError('phone')}>
+                  <Input
+                    name="phone"
+                    type="tel"
+                    autoComplete="tel"
+                    value={phone}
+                    onChange={(event) => setPhone(event.target.value)}
+                  />
+                </Field>
+                <Field
+                  label="Normal work mode"
+                  helperText="The location pre-selected on new entries."
+                  error={fieldError('normalWorkMode')}
+                >
+                  <Select
+                    value={workMode}
+                    onChange={(event) =>
+                      setWorkMode(event.target.value as UpdateOwnProfileInput['normalWorkMode'])
+                    }
+                    options={Object.entries(WORK_MODE_LABEL).map(([value, label]) => ({
+                      value,
+                      label,
+                    }))}
+                  />
+                </Field>
+              </>
+            )}
 
             <Field
               label="Table density"

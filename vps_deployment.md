@@ -350,6 +350,8 @@ For lower downtime, prepare and build a timestamped release directory first, pre
 
 Migration `0023_client_directory.sql` adds the `clients` table. If the runtime account uses table-specific grants, ensure it has `SELECT`, `INSERT`, and `UPDATE` on this table before restarting the application.
 
+Migration `0026_user_profile_photos.sql` adds `user_profile_photos`. A runtime account with table-specific grants needs `SELECT`, `INSERT`, and `UPDATE` on this table. Keep the forward schema when rolling back application code to preserve uploaded photos.
+
 ## 11. Verification checklist
 
 - [ ] `node --version` reports Node 24.x.

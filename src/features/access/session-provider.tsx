@@ -30,6 +30,7 @@ interface SessionContextValue {
   signOut: () => Promise<void>;
   /** Refreshes display name/email after the current user edits their profile. */
   refreshUser: () => Promise<void>;
+  updateAvatar: (userId: string, avatarUrl: string) => void;
   /** Development-only role switch. */
   switchDemoAccount?: (userId: string) => Promise<Result<SessionUser>>;
   /** Extends the session from now, as a real server would on activity. */
@@ -108,6 +109,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const applySession = React.useCallback((session: SessionUser | null) => {
     sessionStore.set(session);
   }, []);
+
+  const updateAvatar = React.useCallback((userId: string, avatarUrl: string) => {
+    const current = sessionStore.getUser();
+    if (current?.userId === userId) applySession({ ...current, avatarUrl });
+  }, [applySession]);
 
   // Presence heartbeat. The server's session row is the source of truth for
   // the administrator's Online/Idle view and for forced logout. Hidden tabs
@@ -200,6 +206,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       verifyTwoFactor,
       signOut,
       refreshUser,
+      updateAvatar,
       extendSession,
       simulateExpiry,
     }),
@@ -210,6 +217,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       verifyTwoFactor,
       signOut,
       refreshUser,
+      updateAvatar,
       extendSession,
       simulateExpiry,
     ],

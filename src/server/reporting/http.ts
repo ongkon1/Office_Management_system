@@ -1,10 +1,16 @@
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
+import { AuditWriter, MysqlAuditSink } from '@/server/audit/writer';
 import { resultResponse } from '@/server/time/http';
 import { invalid } from '@/server/time/validation';
 import type { createReportingServices } from './composition';
 import { preview } from './adapters';
+import { getTeamSummary } from './team-summary';
+import { teamSummaryWorkbook } from './team-summary-excel';
+import { mediaTypes } from './formats';
 const command = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('report.run'), reportKey: z.string().max(100), query: z.record(z.string(), z.unknown()) }).strict(),
+    z.object({ operation: z.literal('team-summary.run'), query: z.unknown(), excel: z.boolean().optional() }).strict(),
     z.object({ operation: z.literal('export.request'), input: z.unknown() }).strict(),
     z.object({ operation: z.literal('export.transition'), id: z.uuid(), action: z.enum(['cancel', 'retry', 'delete']) }).strict(),
     z.object({ operation: z.literal('finance.change'), kind: z.enum(['rate', 'billable', 'budget', 'payroll']), input: z.unknown() }).strict(),
@@ -30,6 +36,23 @@ export async function handleReportingMutation(request: Request, factory: () => R
             return resultResponse(invalid('request', parsed.error.issues[0].message));
         const c = parsed.data, s = factory();
         switch (c.operation) {
+            case 'team-summary.run': {
+                const result = await getTeamSummary(s.reports, c.query);
+                if (result.status !== 'success' || !c.excel) return resultResponse(result);
+                const report = result.data;
+                const workbook = await teamSummaryWorkbook(report);
+                const actor = await s.reports.actor();
+                if (!actor?.roles.includes('super_admin'))
+                    return resultResponse({ status: 'permission_denied', code: 'FORBIDDEN', message: 'You cannot perform this operation.' });
+                await new AuditWriter(new MysqlAuditSink(s.reports.requests.repository.pool)).append({
+                    actorUserId: actor.userId, action: 'export.team_summary', resourceType: 'report',
+                    correlationId: randomUUID(), scope: { range: report.range, format: 'excel', rowCount: report.rows.length },
+                });
+                return new Response(workbook, {
+                    headers: { 'Content-Type': mediaTypes.excel, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+                        'Content-Disposition': `attachment; filename="team-summary-${report.range.from}-${report.range.to}.xlsx"` },
+                });
+            }
             case 'report.run': {
                 const result = await s.reports.run(c.reportKey, c.query);
                 return resultResponse(result.status === 'success' ? { status: 'success', data: preview(result.data) } : result);

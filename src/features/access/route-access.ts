@@ -106,6 +106,7 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/requests', roles: ['team_lead', 'hr_manager', 'super_admin'] },
   { path: '/reports', roles: ALL_ROLES },
   { path: '/reports/tasks', roles: TASK_REPORT_ROLES },
+  { path: '/reports/team-summary', roles: ['super_admin'] },
 
   // HR.
   { path: '/hr', roles: ['hr_manager', 'super_admin'] },
