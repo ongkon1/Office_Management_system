@@ -10,10 +10,15 @@ export function canManageClients(roles: readonly RoleKey[]): boolean {
 
 export interface DirectoryClient extends ClientRef {
   readonly isActive: boolean;
+  readonly weeklyLimitMinutes: number | null;
+  readonly monthlyLimitMinutes: number | null;
 }
+
+export const MAX_CLIENT_LIMIT_MINUTES = 4_294_967_295;
 
 export type ClientDirectoryCommand =
   | { readonly action: 'list'; readonly includeArchived?: boolean }
-  | { readonly action: 'create'; readonly name: string }
+  | { readonly action: 'create'; readonly name: string; readonly weeklyLimitMinutes?: number | null; readonly monthlyLimitMinutes?: number | null }
   | { readonly action: 'rename'; readonly id: string; readonly name: string }
-  | { readonly action: 'setActive'; readonly id: string; readonly isActive: boolean };
+  | { readonly action: 'setActive'; readonly id: string; readonly isActive: boolean }
+  | { readonly action: 'setHourLimits'; readonly id: string; readonly weeklyLimitMinutes?: number | null; readonly monthlyLimitMinutes?: number | null };

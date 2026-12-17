@@ -142,8 +142,10 @@ function TopBar({
   onOpenDrawer,
   onOpenSearch,
   onSignOut,
+  notificationMenu,
 }: {
   view: AppShellView;
+  notificationMenu?: React.ReactNode;
   onOpenDrawer: () => void;
   onOpenSearch?: () => void;
   onSignOut?: () => void;
@@ -179,7 +181,7 @@ function TopBar({
         onClick={onOpenSearch}
       />
 
-      <Link
+      {notificationMenu ?? <Link
         href="/notifications"
         aria-label={
           view.unreadNotificationCount > 0
@@ -194,7 +196,7 @@ function TopBar({
             <CountBadge count={view.unreadNotificationCount} />
           </span>
         )}
-      </Link>
+      </Link>}
 
       <DropdownMenu
         label="Account menu"
@@ -296,6 +298,8 @@ export interface AppShellProps {
   /** Opens the command palette. Omitted when global search is switched off. */
   onOpenSearch?: () => void;
   onSignOut?: () => void;
+  /** Replaces the bell link with an interactive menu (the notification dropdown). */
+  notificationMenu?: React.ReactNode;
 }
 
 /**
@@ -306,7 +310,7 @@ export interface AppShellProps {
  * skip link is the first focusable element on every page so a keyboard user is
  * never forced through the whole navigation to reach content.
  */
-export function AppShell({ view, children, onOpenSearch, onSignOut }: AppShellProps) {
+export function AppShell({ view, children, onOpenSearch, onSignOut, notificationMenu }: AppShellProps) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = React.useState(false);
 
@@ -403,6 +407,7 @@ export function AppShell({ view, children, onOpenSearch, onSignOut }: AppShellPr
             onOpenDrawer={() => setDrawerOpen(true)}
             onOpenSearch={onOpenSearch}
             onSignOut={onSignOut}
+            notificationMenu={notificationMenu}
           />
           <main
             id="main-content"

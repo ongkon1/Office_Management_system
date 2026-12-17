@@ -19,6 +19,8 @@ import { resetDemoData } from '@/services/runtime/demo';
 import { resetPresentation } from '@/features/finance/presentation-store';
 import { resetFeatureFlags } from '@/features/settings/flag-store';
 import { SearchPalette } from '@/features/workspace/search';
+import { useUnreadNotificationCount } from '@/features/workspace/notification-badge';
+import { NotificationMenu } from '@/features/workspace/notification-menu';
 import { isDemoMode } from './demo-mode';
 import { useSession, useSessionExpiry } from './session-provider';
 
@@ -246,6 +248,7 @@ export function AppShellHost({ children }: { children: React.ReactNode }) {
   const [confirmSignOut, setConfirmSignOut] = React.useState(false);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const flags = useFeatureFlags();
+  const unreadNotificationCount = useUnreadNotificationCount(user?.userId, pathname);
 
   const view = React.useMemo<AppShellView | null>(() => {
     if (!user) return null;
@@ -263,10 +266,10 @@ export function AppShellHost({ children }: { children: React.ReactNode }) {
         flags,
         permissions: user.permissions,
       }),
-      unreadNotificationCount: 3,
+      unreadNotificationCount,
       sessionExpiresAt: user.sessionExpiresAt,
     };
-  }, [user, flags]);
+  }, [user, flags, unreadNotificationCount]);
 
   if (!view || !user) return null;
 
@@ -278,6 +281,7 @@ export function AppShellHost({ children }: { children: React.ReactNode }) {
         view={view}
         onOpenSearch={flags.globalSearch ? () => setSearchOpen(true) : undefined}
         onSignOut={() => setConfirmSignOut(true)}
+        notificationMenu={<NotificationMenu unreadCount={unreadNotificationCount} />}
       >
         {children}
       </AppShell>

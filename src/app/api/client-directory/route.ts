@@ -13,9 +13,20 @@ export const runtime = 'nodejs';
 let database: ReturnType<typeof createDatabaseClient> | undefined;
 const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list'), includeArchived: z.boolean().optional() }),
-  z.strictObject({ action: z.literal('create'), name: z.string().max(1000) }),
+  z.strictObject({
+    action: z.literal('create'),
+    name: z.string().max(1000),
+    weeklyLimitMinutes: z.number().nullable().optional(),
+    monthlyLimitMinutes: z.number().nullable().optional(),
+  }),
   z.strictObject({ action: z.literal('rename'), id: z.uuid(), name: z.string().max(1000) }),
   z.strictObject({ action: z.literal('setActive'), id: z.uuid(), isActive: z.boolean() }),
+  z.strictObject({
+    action: z.literal('setHourLimits'),
+    id: z.uuid(),
+    weeklyLimitMinutes: z.number().nullable().optional(),
+    monthlyLimitMinutes: z.number().nullable().optional(),
+  }),
 ]);
 
 export async function POST(request: NextRequest) {

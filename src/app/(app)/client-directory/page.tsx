@@ -9,12 +9,24 @@ import { Dialog } from '@/components/feedback/overlay';
 import { Field } from '@/components/forms/field';
 import { Input } from '@/components/forms/inputs';
 import { PageContainer, PageHeader } from '@/components/layout/page';
-import { canManageClients, type ClientDirectoryCommand, type DirectoryClient } from '@/contracts/clients';
+import { MAX_CLIENT_LIMIT_MINUTES, canManageClients, type ClientDirectoryCommand, type DirectoryClient } from '@/contracts/clients';
 import { useSession } from '@/features/access/session-provider';
+import { formatDuration } from '@/lib/format';
 import { useAsync } from '@/lib/use-async';
 import { clientDirectory } from '@/services/server/clients';
 
-type Editor = { action: 'create' } | { action: 'rename' | 'setActive'; client: DirectoryClient };
+type Editor = { action: 'create' } | { action: 'rename' | 'setActive' | 'setHourLimits'; client: DirectoryClient };
+
+function readHourLimit(value: FormDataEntryValue | null) {
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  const match = /^(\d+)(?::([0-5]\d))?$/.exec(text);
+  if (!match) return undefined;
+  const minutes = Number(match[1]) * 60 + Number(match[2] ?? 0);
+  return Number.isSafeInteger(minutes) && minutes <= MAX_CLIENT_LIMIT_MINUTES ? minutes : undefined;
+}
+
+const limitLabel = (minutes: number | null) => minutes === null ? 'No limit' : formatDuration(minutes);
 
 export default function ClientDirectoryPage() {
   const { user } = useSession();
@@ -36,12 +48,36 @@ export default function ClientDirectoryPage() {
     setEditor(next);
   }
 
-  async function save(event: FormEvent) {
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editor || saving) return;
-    const command: ClientDirectoryCommand = editor.action === 'create' ? { action: 'create', name }
-      : editor.action === 'rename' ? { action: 'rename', id: editor.client.id, name }
-      : { action: 'setActive', id: editor.client.id, isActive: !editor.client.isActive };
+    let command: ClientDirectoryCommand;
+    if (editor.action === 'setHourLimits' || editor.action === 'create') {
+      const fields = new FormData(event.currentTarget);
+      const weeklyLimitMinutes = readHourLimit(fields.get('weeklyLimit'));
+      const monthlyLimitMinutes = readHourLimit(fields.get('monthlyLimit'));
+      if (weeklyLimitMinutes === undefined || monthlyLimitMinutes === undefined) {
+        setError('Enter limits in hours or H:MM format, or leave them blank.');
+        return;
+      }
+      if (editor.action === 'create') {
+        command = { action: 'create', name, weeklyLimitMinutes, monthlyLimitMinutes };
+      } else {
+        const changes = {
+          ...(weeklyLimitMinutes !== editor.client.weeklyLimitMinutes ? { weeklyLimitMinutes } : {}),
+          ...(monthlyLimitMinutes !== editor.client.monthlyLimitMinutes ? { monthlyLimitMinutes } : {}),
+        };
+        if (Object.keys(changes).length === 0) {
+          setError('Enter or change a weekly or monthly limit.');
+          return;
+        }
+        command = { action: 'setHourLimits', id: editor.client.id, ...changes };
+      }
+    } else {
+      command = editor.action === 'rename' ? { action: 'rename', id: editor.client.id, name }
+        : { action: 'setActive', id: editor.client.id, isActive: !editor.client.isActive };
+    }
+    setError('');
     setSaving(true);
     const result = await clientDirectory(command);
     setSaving(false);
@@ -54,10 +90,11 @@ export default function ClientDirectoryPage() {
   }
 
   const statusClient = editor?.action === 'setActive' ? editor.client : null;
+  const limitsClient = editor?.action === 'setHourLimits' ? editor.client : null;
   const actionLabel = statusClient ? (statusClient.isActive ? 'Archive' : 'Restore')
-    : editor?.action === 'rename' ? 'Save changes' : 'Add client';
+    : limitsClient ? 'Save limits' : editor?.action === 'rename' ? 'Save changes' : 'Add client';
   const dialogTitle = statusClient ? `${actionLabel} ${statusClient.name}`
-    : editor?.action === 'rename' ? 'Edit client' : 'Add client';
+    : limitsClient ? `Hour limits for ${limitsClient.name}` : editor?.action === 'rename' ? 'Edit client' : 'Add client';
 
   return (
     <PageContainer>
@@ -80,9 +117,14 @@ export default function ClientDirectoryPage() {
                 <li key={client.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="min-w-0 break-words font-medium">
                     {client.name} {!client.isActive && <Badge tone="neutral">Archived</Badge>}
+                    <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-body-sm font-normal text-ink-muted">
+                      <div className="flex gap-1.5"><dt>Weekly limit</dt><dd>{limitLabel(client.weeklyLimitMinutes)}</dd></div>
+                      <div className="flex gap-1.5"><dt>Monthly limit</dt><dd>{limitLabel(client.monthlyLimitMinutes)}</dd></div>
+                    </dl>
                   </div>
                   {canManage && (
                     <div className="flex flex-wrap gap-2">
+                      <Button variant="secondary" size="sm" aria-label={`Set hour limits for ${client.name}`} onClick={() => open({ action: 'setHourLimits', client })}>Set hour limits</Button>
                       <Button variant="secondary" size="sm" aria-label={`Edit ${client.name}`} onClick={() => open({ action: 'rename', client })}>Edit</Button>
                       <Button variant="ghost" size="sm" aria-label={`${client.isActive ? 'Archive' : 'Restore'} ${client.name}`} onClick={() => open({ action: 'setActive', client })}>
                         {client.isActive ? 'Archive' : 'Restore'}
@@ -102,9 +144,22 @@ export default function ClientDirectoryPage() {
               {error && <Alert tone="danger" title="Client could not be updated" live>{error}</Alert>}
             </>
           ) : (
-            <Field label="Client name" required error={error || undefined}>
-              <Input value={name} required maxLength={120} onChange={event => setName(event.target.value)} />
-            </Field>
+            !limitsClient && (
+              <Field label="Client name" required error={editor?.action === 'rename' ? error || undefined : undefined}>
+                <Input value={name} required maxLength={120} onChange={event => setName(event.target.value)} />
+              </Field>
+            )
+          )}
+          {(limitsClient || editor?.action === 'create') && (
+            <>
+              <Field label="Weekly hour limit" helperText="Use whole hours or H:MM. Leave blank for no weekly limit.">
+                <Input name="weeklyLimit" placeholder="40:00" defaultValue={limitsClient?.weeklyLimitMinutes == null ? '' : formatDuration(limitsClient.weeklyLimitMinutes)} />
+              </Field>
+              <Field label="Monthly hour limit" helperText="Use whole hours or H:MM. Leave blank for no monthly limit.">
+                <Input name="monthlyLimit" placeholder="160:30" defaultValue={limitsClient?.monthlyLimitMinutes == null ? '' : formatDuration(limitsClient.monthlyLimitMinutes)} />
+              </Field>
+              {error && <Alert tone="danger" title={limitsClient ? 'Hour limits could not be saved' : 'Client could not be added'} live>{error}</Alert>}
+            </>
           )}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" disabled={saving} onClick={() => setEditor(null)}>Cancel</Button>

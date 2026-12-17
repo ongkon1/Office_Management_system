@@ -160,11 +160,20 @@ describe('task workflow board', () => {
     expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toHaveValue('model');
   });
 
-  it.each(['employee', 'team_lead'] as const)('hides the layout controls for %s', role => {
-    renderBoard(boardTask(), vi.fn(), null, role);
-    expect(screen.queryByRole('button', { name: 'Grid view' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'List view' })).toBeNull();
+  it.each(['employee', 'team_lead', 'hr_manager'] as const)('lets %s switch among all task layouts', async role => {
+    const task = boardTask();
+    renderBoard(task, vi.fn(), null, role);
+    const user = userEvent.setup();
+    const board = screen.getByRole('button', { name: 'Board view' });
+    expect(board).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('combobox', { name: 'Filter tasks by status' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(within(screen.getByRole('region', { name: 'Task grid' })).getByRole('link', { name: task.title })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'List view' }));
+    expect(within(screen.getByRole('region', { name: 'Task list' })).getByRole('link', { name: task.title })).toBeInTheDocument();
+    await user.click(board);
+    expect(board).toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByLabelText('Task status board')).getByRole('link', { name: task.title })).toBeInTheDocument();
   });
 
   it('edits an assigned Pending task beside Delete and refreshes after saving', async () => {

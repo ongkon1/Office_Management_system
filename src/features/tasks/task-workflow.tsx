@@ -904,8 +904,6 @@ export function TaskWorkflowBoard({
 }) {
   const [view, setView] = React.useState<TaskBoardView>('workflow');
   const [layout, setLayout] = React.useState<TaskLayout>('board');
-  const canChangeLayout = actorRole === 'super_admin';
-  const activeLayout = canChangeLayout ? layout : 'board';
   const canFilterStatus = actorRole === 'super_admin' && view === 'workflow';
   const [statusFilter, setStatusFilter] = React.useState<TaskStatus | 'all'>('all');
   const hasStatusFilter = canFilterStatus && statusFilter !== 'all';
@@ -1028,23 +1026,21 @@ export function TaskWorkflowBoard({
         {hasAnyFilters && (
           <Button variant="link" size="sm" onClick={clearFilters}>Clear filters</Button>
         )}
-        {canChangeLayout && (
-          <div role="group" aria-label="Task layout" className="flex flex-wrap gap-1">
-            {TASK_LAYOUTS.map(({ key, label, icon: Icon }) => (
-              <Button key={key} size="sm" className="min-h-11"
-                variant={activeLayout === key ? 'primary' : 'secondary'}
-                aria-pressed={activeLayout === key}
-                iconLeading={<Icon aria-hidden className="size-4" />}
-                onClick={() => setLayout(key)}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-        )}
+        <div role="group" aria-label="Task layout" className="flex flex-wrap gap-1">
+          {TASK_LAYOUTS.map(({ key, label, icon: Icon }) => (
+            <Button key={key} size="sm" className="min-h-11"
+              variant={layout === key ? 'primary' : 'secondary'}
+              aria-pressed={layout === key}
+              iconLeading={<Icon aria-hidden className="size-4" />}
+              onClick={() => setLayout(key)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
       </FilterBar>
 
-      {view === 'workflow' && activeLayout === 'board' && (
+      {view === 'workflow' && layout === 'board' && (
         <div className="mt-4 flex items-start gap-2 text-caption text-ink-muted">
           <GripVertical aria-hidden className="mt-px size-4 shrink-0" />
           <p>On larger screens, drag a task to another status or use its action buttons. When you complete your own task, the form shows what time will be recorded.</p>
@@ -1058,10 +1054,10 @@ export function TaskWorkflowBoard({
         aria-labelledby={`tab-${view}`}
         tabIndex={0}
       >
-      {activeLayout !== 'board' && visible.length > 0 ? (
-        <section aria-label={activeLayout === 'grid' ? 'Task grid' : 'Task list'} className={cn(
+      {layout !== 'board' && visible.length > 0 ? (
+        <section aria-label={layout === 'grid' ? 'Task grid' : 'Task list'} className={cn(
           'mt-4 grid min-w-0 grid-cols-1',
-          activeLayout === 'grid' ? 'gap-4 sm:grid-cols-2 xl:grid-cols-3' : 'gap-2',
+          layout === 'grid' ? 'gap-4 sm:grid-cols-2 xl:grid-cols-3' : 'gap-2',
         )}>
           {visible.map(task => (
             <TaskCard
@@ -1071,11 +1067,11 @@ export function TaskWorkflowBoard({
               onRequest={requestMove}
               onDeleted={onMoved}
               onReopenReview={setReopenTask}
-              layout={activeLayout === 'list' ? 'list' : undefined}
+              layout={layout === 'list' ? 'list' : undefined}
             />
           ))}
         </section>
-      ) : activeLayout !== 'board' && view === 'workflow' ? (
+      ) : layout !== 'board' && view === 'workflow' ? (
         <EmptyState
           variant={hasAnyFilters ? 'no-results' : 'empty'}
           title={hasAnyFilters ? 'No workflow tasks match these filters' : 'No workflow tasks'}

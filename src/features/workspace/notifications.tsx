@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/cn';
 import { ReportsFallback, ReportsLoading } from '@/features/reports/report-catalogue';
+import { notifyNotificationsChanged } from './notification-badge';
 
 function NotificationRow({
   item,
@@ -107,13 +108,17 @@ export function NotificationCentre() {
       item.id,
       !item.isRead,
     );
-    if (result.status === 'success') reload();
+    if (result.status === 'success') {
+      reload();
+      notifyNotificationsChanged();
+    }
   }
 
   async function markAll() {
     const result = await mockWorkspaceService.markAllNotificationsRead(user?.userId ?? '');
     if (result.status === 'success') {
       reload();
+      notifyNotificationsChanged();
       toast.show({
         tone: 'success',
         title: 'All notifications marked as read',
