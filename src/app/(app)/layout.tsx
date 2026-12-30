@@ -4,6 +4,7 @@ import * as React from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useFeatureFlags } from '@/features/settings/flag-store';
 import { Spinner } from '@/components/ui/progress';
+import { BrowserTabTitle, PageTitleScope } from '@/components/layout/browser-tab-title';
 import { PermissionDeniedScreen } from '@/features/access/account-state';
 import { AppShellHost } from '@/features/access/app-shell-host';
 import { checkRouteAccess } from '@/features/access/route-access';
@@ -48,15 +49,20 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const decision = checkRouteAccess(pathname, user, flags);
 
   return (
-    <AppShellHost>
-      {decision.allowed ? (
-        children
-      ) : (
-        <PermissionDeniedScreen
-          reason={decision.reason}
-          requiredPermission={decision.requiredPermission}
-        />
-      )}
-    </AppShellHost>
+    <PageTitleScope>
+      <AppShellHost>
+        {decision.allowed ? (
+          children
+        ) : (
+          <>
+            <BrowserTabTitle title="Access denied" />
+            <PermissionDeniedScreen
+              reason={decision.reason}
+              requiredPermission={decision.requiredPermission}
+            />
+          </>
+        )}
+      </AppShellHost>
+    </PageTitleScope>
   );
 }

@@ -30,7 +30,7 @@ import { ProgressBar } from '@/components/ui/progress';
 import { Dialog } from '@/components/feedback/overlay';
 import { Tabs, TabPanel } from '@/components/feedback/disclosure';
 import { Field, FormErrorSummary } from '@/components/forms/field';
-import { Checkbox, Input, NumberInput, Select, Textarea } from '@/components/forms/inputs';
+import { Checkbox, Input, NumberInput, SearchInput, Select, Textarea } from '@/components/forms/inputs';
 import { Select2 } from '@/components/forms/select2';
 import { clientDirectory } from '@/services/server/clients';
 import { validateTaskCreation } from '@/lib/task-creation';
@@ -38,7 +38,7 @@ import { TaskCategoryField } from '@/features/tasks/task-category-field';
 import { TaskClientField } from '@/features/tasks/task-client-field';
 import { TaskBillingField } from '@/features/tasks/task-billing-field';
 import { TASK_BILLING_LABELS, TASK_BILLING_OPTIONS } from '@/contracts/task-billing';
-import { FilterBar, MultiSelectFilter } from '@/components/data/filters';
+import { FilterBar, MultiSelectFilter, type AppliedFilter } from '@/components/data/filters';
 import { TASK_STATUS_LABEL } from '@/lib/status';
 import { cn } from '@/lib/cn';
 
@@ -282,6 +282,7 @@ export function ProjectList() {
   const router = useRouter();
   const { user } = useSession();
   const toast = useToast();
+  const [search, setSearch] = React.useState('');
   const [status, setStatus] = React.useState('all');
   const [priority, setPriority] = React.useState('all');
   const [formOpen, setFormOpen] = React.useState(false);
@@ -291,7 +292,17 @@ export function ProjectList() {
   if (state.status === 'loading') return <Loading label="projects" />;
   if (state.status !== 'success') return <PageContainer><EmptyState variant="error" title="Projects unavailable" description={state.failure.message} /></PageContainer>;
   const options = optionsState.status === 'success' ? optionsState.data : null;
-  const filtered = state.data.filter((project) => (status === 'all' || project.status === status) && (priority === 'all' || project.priority === priority));
+  const term = search.trim().toLowerCase();
+  const filtered = state.data.filter(project =>
+    (status === 'all' || project.status === status) &&
+    (priority === 'all' || project.priority === priority) &&
+    (!term || [project.name, project.code, project.client, project.division.name, project.division.code]
+      .some(value => value?.toLowerCase().includes(term))),
+  );
+  const applied: AppliedFilter[] = [];
+  if (term) applied.push({ key: 'search', label: 'Search', value: search.trim(), onRemove: () => setSearch('') });
+  if (status !== 'all') applied.push({ key: 'status', label: 'Status', value: PROJECT_STATUS_LABEL[status as ProjectStatus], onRemove: () => setStatus('all') });
+  if (priority !== 'all') applied.push({ key: 'priority', label: 'Priority', value: priority, onRemove: () => setPriority('all') });
   return (
     <PageContainer>
       <PageHeader
@@ -300,7 +311,18 @@ export function ProjectList() {
         meta={<Scope />}
         actions={options?.canCreate ? <Button variant="primary" iconLeading={<Plus aria-hidden className="size-4" />} onClick={() => setFormOpen(true)}>New project</Button> : undefined}
       />
-      <FilterBar className="mt-5" applied={[status !== 'all' ? { key: 'status', label: 'Status', value: PROJECT_STATUS_LABEL[status as ProjectStatus], onRemove: () => setStatus('all') } : null, priority !== 'all' ? { key: 'priority', label: 'Priority', value: priority, onRemove: () => setPriority('all') } : null].filter(Boolean) as never[]} onClearAll={() => { setStatus('all'); setPriority('all'); }} resultSummary={`${filtered.length} projects`}><Select aria-label="Project status" value={status} onChange={(event) => setStatus(event.target.value)} options={[{ value: 'all', label: 'All statuses' }, ...PROJECT_STATUSES.map((value) => ({ value, label: PROJECT_STATUS_LABEL[value] }))]} className="min-w-40" /><Select aria-label="Project priority" value={priority} onChange={(event) => setPriority(event.target.value)} options={[{ value: 'all', label: 'All priorities' }, ...PRIORITIES.map((value) => ({ value, label: value }))]} className="min-w-40" /></FilterBar>
+      <FilterBar className="mt-5" applied={applied}
+        onClearAll={() => { setSearch(''); setStatus('all'); setPriority('all'); }}
+        resultSummary={`${filtered.length} ${filtered.length === 1 ? 'project' : 'projects'}`}>
+        <SearchInput aria-label="Search projects" placeholder="Search projects" value={search}
+          onChange={event => setSearch(event.target.value)} onClear={() => setSearch('')} />
+        <Select aria-label="Project status" value={status} onChange={event => setStatus(event.target.value)}
+          options={[{ value: 'all', label: 'All statuses' }, ...PROJECT_STATUSES.map(value => ({ value, label: PROJECT_STATUS_LABEL[value] }))]}
+          className="min-w-40" />
+        <Select aria-label="Project priority" value={priority} onChange={event => setPriority(event.target.value)}
+          options={[{ value: 'all', label: 'All priorities' }, ...PRIORITIES.map(value => ({ value, label: value }))]}
+          className="min-w-40" />
+      </FilterBar>
       {filtered.length === 0 ? (
         <EmptyState
           className="mt-6"

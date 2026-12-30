@@ -3,15 +3,16 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { ProgressBar } from '@/components/ui/progress';
 import { Card } from '@/components/feedback/card';
 import { Alert } from '@/components/feedback/alert';
 import { Dialog } from '@/components/feedback/overlay';
 import { Field } from '@/components/forms/field';
-import { Input } from '@/components/forms/inputs';
+import { Input, SearchInput } from '@/components/forms/inputs';
 import { PageContainer, PageHeader } from '@/components/layout/page';
 import { MAX_CLIENT_LIMIT_MINUTES, canManageClients, type ClientDirectoryCommand, type DirectoryClient } from '@/contracts/clients';
 import { useSession } from '@/features/access/session-provider';
-import { formatDuration } from '@/lib/format';
+import { formatDuration, formatDurationAccessible } from '@/lib/format';
 import { useAsync } from '@/lib/use-async';
 import { clientDirectory } from '@/services/server/clients';
 
@@ -26,18 +27,50 @@ function readHourLimit(value: FormDataEntryValue | null) {
   return Number.isSafeInteger(minutes) && minutes <= MAX_CLIENT_LIMIT_MINUTES ? minutes : undefined;
 }
 
-const limitLabel = (minutes: number | null) => minutes === null ? 'No limit' : formatDuration(minutes);
+function ClientHourLimit({ period, limit, used }: {
+  period: 'Weekly' | 'Monthly'; limit: number | null; used: number | undefined;
+}) {
+  const balance = limit !== null && used !== undefined
+    ? {
+      remaining: limit - used,
+      usagePercent: limit === 0 ? 100 : (used / limit) * 100,
+      usageLabel: `${formatDurationAccessible(used)} used of ${formatDurationAccessible(limit)}`,
+    }
+    : null;
+  return (
+    <div className="min-w-0">
+      <dt>{period} limit</dt>
+      <dd className="font-medium text-ink tabular">{limit === null ? 'No limit' : formatDuration(limit)}</dd>
+      {balance && (
+        <dd className="mt-1.5">
+          <ProgressBar
+            value={balance.usagePercent}
+            label={`${period} hours used`}
+            valueText={balance.usageLabel}
+            tone={balance.usagePercent >= 100 ? 'critical' : balance.usagePercent >= 80 ? 'overtime' : 'accent'}
+            hideLabel
+          />
+          <p className="mt-1.5 font-semibold text-ink tabular">
+            {formatDuration(Math.max(balance.remaining, 0))} remaining
+          </p>
+          {balance.remaining < 0 && <p className="font-medium text-critical tabular">{formatDuration(-balance.remaining)} over limit</p>}
+        </dd>
+      )}
+    </div>
+  );
+}
 
 export default function ClientDirectoryPage() {
   const { user } = useSession();
   const canManage = canManageClients(user?.roles ?? []);
+  const [search, setSearch] = useState('');
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const { state } = useAsync(
-    () => clientDirectory({ action: 'list', includeArchived: canManage }),
+    () => clientDirectory({ action: 'list', includeArchived: canManage, includeHourUsage: canManage }),
     [revision, user?.userId, canManage],
   );
   const refresh = () => setRevision(current => current + 1);
@@ -95,6 +128,10 @@ export default function ClientDirectoryPage() {
     : limitsClient ? 'Save limits' : editor?.action === 'rename' ? 'Save changes' : 'Add client';
   const dialogTitle = statusClient ? `${actionLabel} ${statusClient.name}`
     : limitsClient ? `Hour limits for ${limitsClient.name}` : editor?.action === 'rename' ? 'Edit client' : 'Add client';
+  const searchTerm = search.trim().toLowerCase();
+  const visibleClients = state.status === 'success'
+    ? state.data.filter(client => client.name.toLowerCase().includes(searchTerm))
+    : [];
 
   return (
     <PageContainer>
@@ -104,6 +141,13 @@ export default function ClientDirectoryPage() {
         actions={canManage && <Button variant="primary" onClick={() => open({ action: 'create' })}>Add client</Button>}
       />
       <Card className="mt-5">
+        <div className="mb-4 max-w-sm">
+          <SearchInput aria-label="Search clients" placeholder="Search clients" value={search}
+            onChange={event => setSearch(event.target.value)} onClear={() => setSearch('')} />
+        </div>
+        {visibleClients.some(client => client.hourUsage) && (
+          <p className="mb-2 text-body-sm text-ink-muted">Bars show logged hours used through today. Weeks start on Sunday.</p>
+        )}
         {state.status === 'loading' && <p role="status">Loading clients…</p>}
         {state.status !== 'loading' && state.status !== 'success' && (
           <Alert tone="danger" title="Clients unavailable">
@@ -111,16 +155,19 @@ export default function ClientDirectoryPage() {
           </Alert>
         )}
         {state.status === 'success' && (
-          state.data.length === 0 ? <p className="text-ink-muted">No clients yet.</p> :
+          visibleClients.length === 0 ? <p role="status" className="text-ink-muted">{state.data.length ? 'No clients match your search.' : 'No clients yet.'}</p> :
             <ul className="divide-y divide-border">
-              {state.data.map(client => (
+              {visibleClients.map(client => (
                 <li key={client.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                  <div className="min-w-0 break-words font-medium">
+                  <div className="w-full min-w-0 break-words font-medium sm:w-auto sm:flex-1">
                     {client.name} {!client.isActive && <Badge tone="neutral">Archived</Badge>}
-                    <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-body-sm font-normal text-ink-muted">
-                      <div className="flex gap-1.5"><dt>Weekly limit</dt><dd>{limitLabel(client.weeklyLimitMinutes)}</dd></div>
-                      <div className="flex gap-1.5"><dt>Monthly limit</dt><dd>{limitLabel(client.monthlyLimitMinutes)}</dd></div>
+                    <dl className="mt-2 grid max-w-md grid-cols-2 gap-x-5 text-body-sm font-normal text-ink-muted">
+                      <ClientHourLimit period="Weekly" limit={client.weeklyLimitMinutes} used={client.hourUsage?.weeklyMinutes} />
+                      <ClientHourLimit period="Monthly" limit={client.monthlyLimitMinutes} used={client.hourUsage?.monthlyMinutes} />
                     </dl>
+                    {client.hourUsage?.scope === 'visible-work' && (
+                      <p className="mt-1 text-body-sm font-normal text-ink-muted">Based on work you can view.</p>
+                    )}
                   </div>
                   {canManage && (
                     <div className="flex flex-wrap gap-2">

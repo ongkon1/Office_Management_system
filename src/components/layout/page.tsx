@@ -2,6 +2,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { BrowserTabTitle } from './browser-tab-title';
 
 export interface Crumb {
   readonly label: string;
@@ -77,6 +78,7 @@ export function PageHeader({
 }: PageHeaderProps) {
   return (
     <header className={cn('flex flex-col gap-4 border-b border-border pb-5', className)}>
+      <BrowserTabTitle title={title} section={crumbs?.at(-2)?.label} />
       {crumbs && <Breadcrumbs crumbs={crumbs} />}
 
       {backHref && (

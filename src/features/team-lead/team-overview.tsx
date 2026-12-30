@@ -30,6 +30,7 @@ import { StepIndicator } from '@/components/feedback/disclosure';
 import { useToast } from '@/components/feedback/toast';
 import { REMARK_STATE_LABEL } from '@/lib/status';
 import { formatMonth } from '@/lib/format';
+import { TeamClientSummary } from './client-summary';
 
 function LoadingPage({ label }: { label: string }) {
   return (
@@ -163,44 +164,48 @@ export function TeamLeadDashboard() {
     <PageContainer>
       <PageHeader title="Team Lead dashboard" description="Today’s team status, exceptions, delivery, requests, and capacity." meta={<ScopeBadge />} />
       <LeadScopePanel scope={view.leadScope} />
-      <DashboardGrid className="mt-5">
-        {metricTiles.map((tile) => <MetricCard key={tile.key} tile={tile} />)}
-      </DashboardGrid>
+      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(19rem,0.58fr)]">
+        <div className="min-w-0 space-y-5">
+          <DashboardGrid className="xl:grid-cols-2 2xl:grid-cols-4">
+            {metricTiles.map((tile) => <MetricCard key={tile.key} tile={tile} />)}
+          </DashboardGrid>
 
-      {pendingDecisions.length > 0 && (
-        <Alert
-          tone="warning"
-          className="mt-5"
-          title={`${pendingDecisions
-            .map((item) => `${item.count} ${item.count === 1 ? item.singular : item.plural}`)
-            .join(' and ')} waiting for you`}
-          actions={
-            <span className="flex flex-wrap gap-2">
-              {pendingDecisions.map((item) => (
-                <LinkButton key={item.key} href={item.href} variant="secondary" size="sm">
-                  Review {item.plural}
-                </LinkButton>
+          {pendingDecisions.length > 0 && (
+            <Alert
+              tone="warning"
+              title={`${pendingDecisions
+                .map((item) => `${item.count} ${item.count === 1 ? item.singular : item.plural}`)
+                .join(' and ')} waiting for you`}
+              actions={
+                <span className="flex flex-wrap gap-2">
+                  {pendingDecisions.map((item) => (
+                    <LinkButton key={item.key} href={item.href} variant="secondary" size="sm">
+                      Review {item.plural}
+                    </LinkButton>
+                  ))}
+                </span>
+              }
+            >
+              An employee cannot move these past you. A requisition or claim reaches HR,
+              Finance and the Super Administrator only after your review, and a task they
+              raised cannot receive time until you approve it.
+            </Alert>
+          )}
+
+          <section aria-label="Working today">
+            <SectionHeader title="Working today" description="Presence states for employees assigned to you." />
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-5">
+              {view.attendanceBreakdown.map((item) => (
+                <Card key={item.state} padding="sm">
+                  <p className="text-caption text-ink-muted">{item.label}</p>
+                  <p className="mt-1 text-metric tabular text-ink">{item.count}</p>
+                </Card>
               ))}
-            </span>
-          }
-        >
-          An employee cannot move these past you. A requisition or claim reaches HR,
-          Finance and the Super Administrator only after your review, and a task they
-          raised cannot receive time until you approve it.
-        </Alert>
-      )}
-
-      <section className="mt-7" aria-labelledby="attendance-heading">
-        <SectionHeader title="Working today" description="Presence states for employees assigned to you." />
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {view.attendanceBreakdown.map((item) => (
-            <Card key={item.state} padding="sm">
-              <p className="text-caption text-ink-muted">{item.label}</p>
-              <p className="mt-1 text-metric tabular text-ink">{item.count}</p>
-            </Card>
-          ))}
+            </div>
+          </section>
         </div>
-      </section>
+        <TeamClientSummary userId={user?.userId ?? ''} />
+      </div>
 
       <section className="mt-7" aria-labelledby="exceptions-heading">
         <SectionHeader title="Time exceptions" description="Review by exception; daily records do not require a decision." />

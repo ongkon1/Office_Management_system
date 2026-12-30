@@ -12,7 +12,8 @@ import { invalid } from '@/server/time/validation';
 export const runtime = 'nodejs';
 let database: ReturnType<typeof createDatabaseClient> | undefined;
 const command = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('list'), includeArchived: z.boolean().optional() }),
+  z.strictObject({ action: z.literal('list'), includeArchived: z.boolean().optional(), includeHourUsage: z.boolean().optional() }),
+  z.strictObject({ action: z.literal('usageSummary') }),
   z.strictObject({
     action: z.literal('create'),
     name: z.string().max(1000),
@@ -38,14 +39,15 @@ export async function POST(request: NextRequest) {
     database ??= createDatabaseClient();
     const pool = database.pool;
     const session = token && await new AuthenticationService(new MysqlAuthenticationStore(pool)).validateSession(token);
+    const today = businessToday();
     const actor = session && session.status === 'success'
-      ? await loadActorPolicyContext(pool, session.data.userId, businessToday()) : null;
+      ? await loadActorPolicyContext(pool, session.data.userId, today) : null;
     if (!actor) {
       return resultResponse({ status: 'unauthenticated', code: 'UNAUTHENTICATED', message: 'Sign in to continue.', reason: 'no_session' });
     }
     const parsed = command.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return resultResponse(invalid('request', 'Choose a supported client operation.'));
-    return resultResponse(await manageClients(pool, actor, parsed.data));
+    return resultResponse(await manageClients(pool, actor, parsed.data, today));
   } catch {
     return resultResponse({ status: 'error', code: 'DEPENDENCY_FAILED', message: 'The client directory is unavailable.', retryable: true });
   }

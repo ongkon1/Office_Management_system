@@ -4,7 +4,7 @@ import { AuthenticationService } from '@/server/authentication/service';
 import { MysqlAuthenticationStore } from '@/server/authentication/mysql-store';
 import { BackendEmployeeViews } from '@/server/employee/application';
 import { createOperationsService } from '@/server/operations/composition';
-import { CRM, EMPLOYEE, POWERINAI, USER, data, phase7Database } from '@/server/test/phase7-fixture';
+import { CRM, CRM_TASK, EMPLOYEE, GOV_TASK, POWERINAI, USER, data, phase7Database } from '@/server/test/phase7-fixture';
 import { createIsolatedDatabase } from '@/server/test/database-builder';
 import { manageClients } from './clients';
 import { manageTaskCategories } from './task-categories';
@@ -153,4 +153,35 @@ it('adds a monthly-only limit to a client created before the hour-limit migratio
     await pool.end();
     await db.dispose();
   }
+});
+
+it('sums visible logged minutes for independent weekly and monthly client limits', async () => {
+  const [admin, lead, employee, hr] = await Promise.all([env.actor(1), env.actor(2), env.actor(3), env.actor(4)]);
+  const [client] = data(await manageClients(env.pool, admin, {
+    action: 'create', name: 'Client usage test', weeklyLimitMinutes: 600, monthlyLimitMinutes: 900,
+  }));
+  await env.pool.execute('UPDATE tasks SET client_id=? WHERE id IN (?,?)', [client.id, CRM_TASK, GOV_TASK]);
+  await env.pool.execute('UPDATE projects SET client_name=? WHERE id=?', [client.name, CRM]);
+
+  const list = { action: 'list', includeHourUsage: true } as const;
+  async function usage(actor: typeof admin, today = '2026-09-02') {
+    return data(await manageClients(env.pool, actor, list, today)).find(item => item.id === client.id)?.hourUsage;
+  }
+  expect(await usage(admin)).toEqual({ weeklyMinutes: 480, monthlyMinutes: 300, scope: 'organization' });
+  expect(await usage(hr)).toEqual({ weeklyMinutes: 360, monthlyMinutes: 180, scope: 'visible-work' });
+  expect(await usage(lead)).toEqual({ weeklyMinutes: 360, monthlyMinutes: 180, scope: 'visible-work' });
+  expect(await usage(employee)).toBeUndefined();
+  expect(await usage(admin, '2026-09-06')).toEqual({ weeklyMinutes: 0, monthlyMinutes: 300, scope: 'organization' });
+
+  const [uncappedClient] = data(await manageClients(env.pool, admin, { action: 'create', name: 'Client without a configured budget' }));
+  const westernTask = '81000000-0000-4000-8000-000000000003';
+  await env.pool.execute('UPDATE tasks SET client_id=? WHERE id IN (?,?)', [uncappedClient.id, CRM_TASK, westernTask]);
+  const summary = { action: 'usageSummary' } as const;
+  expect(data(await manageClients(env.pool, lead, summary, '2026-09-02'))).toEqual([
+    expect.objectContaining({ id: client.id, hourUsage: { weeklyMinutes: 180, monthlyMinutes: 0, scope: 'visible-work' } }),
+    expect.objectContaining({ id: uncappedClient.id, hourUsage: { weeklyMinutes: 180, monthlyMinutes: 180, scope: 'visible-work' } }),
+  ]);
+  expect(data(await manageClients(env.pool, lead, summary, '2026-10-04'))).toEqual([]);
+  const ordinaryEmployee = { userId: USER(7), roles: ['employee'] as const };
+  expect(await manageClients(env.pool, ordinaryEmployee, summary, '2026-09-02')).toMatchObject({ status: 'not_found' });
 });
